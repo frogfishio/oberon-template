@@ -1,0 +1,5028 @@
+MODULE Cases;
+(* 80 templates with the results of a renderer written in Python, which used its
+   html.escape, and 120 pages with hostile values, each marked up as Python's
+   urllib.parse.quote and html.escape do it. Those pages were read with html.parser
+   and html5lib too, and no value left its place. Stored here in 2026. *)
+IMPORT D := Data;
+
+TYPE
+  (* The result of a template with these values. *)
+  Check* = PROCEDURE (source: STRING; html: BOOLEAN; values: D.Values; text: STRING);
+
+VAR check: Check; v, r0, r1, r2, r3: D.Values;
+
+PROCEDURE Case0;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "<i>\"'");
+  D.Set(v, "b", "&amp;");
+  D.Set(v, "long-name_1", "&amp;");
+  D.SetList(v, "rows");
+  check("{{long-name_1? }}\t{{#each rows?}}\r\n{{long-name_1? }}}} \t{{#if flag?}}\r\n{ { {.{{ long-name_1? }}  {{#if rows?}}\n{{long-name_1?}}  {{#each ../rows?}} \n  {{/each}} \n{{ b? }}  {{/if}}\n\t{{else}}\r\nt\t{{/if}}\r\n  \t{{/each}}\r\n", TRUE, v,
+    "&amp;amp;\t")
+END Case0;
+
+PROCEDURE Case1;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "A&B");
+  D.Set(v, "b", "&amp;");
+  D.Set(v, "long-name_1", "\u{e9}\u{20ac}\u{1d11e}");
+  D.SetFlag(v, "flag", FALSE);
+  check("{{ b? }}  {{#if a?}}\n  {{else}}\nt{{b? }}{.  {{/if}}\n", TRUE, v,
+    "&amp;amp;  \n\n")
+END Case1;
+
+PROCEDURE Case2;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(v, "b", "<i>\"'");
+  D.Set(v, "long-name_1", "{{a}}");
+  D.SetFlag(v, "flag", FALSE);
+  D.SetList(v, "rows");
+  check("\u{1d11e}  {{#each rows?}} \n\n\u{e9}   {{else}} \n{{ long-name_1?}}{{ long-name_1? }}  {{/each}} \n  ", FALSE, v,
+    "\u{1d11e}   \n{{a}}{{a}}   \n  ")
+END Case2;
+
+PROCEDURE Case3;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(v, "b", "");
+  D.Set(v, "long-name_1", "<i>\"'");
+  D.SetFlag(v, "flag", TRUE);
+  D.SetList(v, "rows");
+  check("  {{#if rows?}} \n{{#if flag?}}\r\n{{/if}}\r\n  {{else}} \n{{b?}}t x\n x\n{{long-name_1}}  {{/if}} \n", TRUE, v,
+    "t x\n x\n&lt;i&gt;&quot;&#x27;   \n")
+END Case3;
+
+PROCEDURE Case4;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "x");
+  D.Set(v, "b", "<i>\"'");
+  D.SetFlag(v, "flag", FALSE);
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "x");
+  D.Set(r0, "b", "{{a}}");
+  D.Set(r0, "long-name_1", "&amp;");
+  D.SetFlag(r0, "flag", TRUE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "a", "");
+  D.Set(r1, "b", "\u{e9}\u{20ac}\u{1d11e}");
+  D.SetFlag(r1, "flag", FALSE);
+  D.SetList(r1, "rows");
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  check("{{long-name_1?}}\t{{#if flag?}} \n  {{ a}}{{b }}\t{{#if a?}}\n{{b? }}  {{#each rows}}\r\n  { t{   {{/each}}\r\n  {{#each rows?}} \n  {{else}} \n\u{e9}   {{! c }}\n{{long-name_1}}  {{/each}} \n x\n\t{{/if}}\n\u{1d11e}\t{{/if}} \n  {{#if rows?}}{{ b?}}{{ b}}  {{b}}{{'{{'}}  {{/if}}", TRUE, v,
+    "\t \n  &lt;i&gt;&quot;&#x27;&lt;i&gt;&quot;&#x27;  &lt;i&gt;&quot;&#x27;{{  ")
+END Case4;
+
+PROCEDURE Case5;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "b", "A&B");
+  D.Set(v, "long-name_1", "\n");
+  D.SetFlag(v, "flag", TRUE);
+  check("  {{#each rows?}} \n  {{a?}}{{#each rows}} \n{{#each rows}}\r\n{ {{else}}\r\n\t{{#each rows}}\r\n{.\u{1d11e}{ \t{{else}}\r\n{{! c \n}} \nt\t{{/each}}\r\n{{/each}}\r\n{{/each}} \n\n  {{else}} \n  {{! c {{x}}  {{/each}} \n{. x\n\u{1d11e}", TRUE, v,
+    "     \n{. x\n\u{1d11e}")
+END Case5;
+
+PROCEDURE Case6;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "");
+  D.Set(v, "b", "A&B");
+  D.Set(v, "long-name_1", "<i>\"'");
+  D.SetFlag(v, "flag", TRUE);
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "\n");
+  D.Set(r0, "b", "\n");
+  D.Set(r0, "long-name_1", "\u{e9}\u{20ac}\u{1d11e}");
+  D.SetFlag(r0, "flag", FALSE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "a", "x");
+  D.Set(r1, "b", "x");
+  D.Set(r1, "long-name_1", "\n");
+  D.SetFlag(r1, "flag", TRUE);
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "a", "\n");
+  D.Set(r2, "b", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r2, "long-name_1", "\u{e9}\u{20ac}\u{1d11e}");
+  D.SetFlag(r2, "flag", FALSE);
+  D.Add(r1, "rows", r2);
+  D.Reset(r2);
+  D.Set(r2, "a", "x");
+  D.Set(r2, "b", "");
+  D.Set(r2, "long-name_1", "<i>\"'");
+  D.SetFlag(r2, "flag", FALSE);
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Reset(r1);
+  D.Set(r1, "a", "");
+  D.Set(r1, "b", "<i>\"'");
+  D.Set(r1, "long-name_1", "\u{e9}\u{20ac}\u{1d11e}");
+  D.SetFlag(r1, "flag", FALSE);
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "a", "\n");
+  D.Set(r2, "b", "&amp;");
+  D.Set(r2, "long-name_1", "<i>\"'");
+  D.SetFlag(r2, "flag", TRUE);
+  D.Add(r1, "rows", r2);
+  D.Reset(r2);
+  D.Set(r2, "a", "{{a}}");
+  D.Set(r2, "long-name_1", "x");
+  D.SetFlag(r2, "flag", FALSE);
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  D.Reset(r0);
+  D.Set(r0, "a", "&amp;");
+  D.Set(r0, "b", "&amp;");
+  D.SetFlag(r0, "flag", TRUE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "a", "&amp;");
+  D.Set(r1, "b", "<i>\"'");
+  D.Set(r1, "long-name_1", "");
+  D.SetFlag(r1, "flag", TRUE);
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "a", "{{a}}");
+  D.Set(r2, "b", "&amp;");
+  D.Set(r2, "long-name_1", "A&B");
+  D.SetFlag(r2, "flag", TRUE);
+  D.Add(r1, "rows", r2);
+  D.Reset(r2);
+  D.Set(r2, "a", "x");
+  D.Set(r2, "b", "{{a}}");
+  D.Set(r2, "long-name_1", "");
+  D.SetFlag(r2, "flag", FALSE);
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  check("{{b }}\t{{#if a?}} \n{{ b? }}\u{1d11e}\t{{#each rows?}}\r\n{{ long-name_1?}}{{! c {{x}}\r\n\t{{/each}}\r\n{{'{{'}}{.\t{{/if}} \n", FALSE, v,
+    "A&B\t \n")
+END Case6;
+
+PROCEDURE Case7;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "x");
+  D.Set(v, "b", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(v, "long-name_1", "");
+  D.SetFlag(v, "flag", TRUE);
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "&amp;");
+  D.Set(r0, "b", "");
+  D.Set(r0, "long-name_1", "\u{e9}\u{20ac}\u{1d11e}");
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "b", "A&B");
+  D.Set(r1, "long-name_1", "A&B");
+  D.SetFlag(r1, "flag", FALSE);
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  D.Reset(r0);
+  D.Set(r0, "a", "{{a}}");
+  D.Set(r0, "b", "\n");
+  D.SetFlag(r0, "flag", TRUE);
+  D.SetList(r0, "rows");
+  D.Add(v, "rows", r0);
+  check("{{ b?}}  {{! c }}\n{{ long-name_1 }}{{ long-name_1 }}  {{! c {{x}}", TRUE, v,
+    "\u{e9}\u{20ac}\u{1d11e}  \n  ")
+END Case7;
+
+PROCEDURE Case8;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "<i>\"'");
+  D.Set(v, "b", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(v, "long-name_1", "\n");
+  D.SetList(v, "rows");
+  check("{{b? }}\u{1d11e}  {{#each rows?}}\n{{'{{'}}\u{e9}   {{else}}\n{{ a? }}  {{#if a?}}  {{#each rows}} \n\u{e9}   {{/each}} \nt{{ long-name_1?}}{{long-name_1? }}  {{else}}\n  {{/if}}  {{/each}}\n{{'{{'}}", TRUE, v,
+    "\u{e9}\u{20ac}\u{1d11e}\u{1d11e}  \n&lt;i&gt;&quot;&#x27;     \nt\n\n    \n{{")
+END Case8;
+
+PROCEDURE Case9;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(v, "long-name_1", "x");
+  D.SetFlag(v, "flag", TRUE);
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r0, "b", "A&B");
+  D.Set(r0, "long-name_1", "x");
+  D.SetFlag(r0, "flag", TRUE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "a", "A&B");
+  D.Set(r1, "long-name_1", "&amp;");
+  D.SetList(r1, "rows");
+  D.Add(r0, "rows", r1);
+  D.Reset(r1);
+  D.Set(r1, "a", "");
+  D.Set(r1, "b", "&amp;");
+  D.Set(r1, "long-name_1", "&amp;");
+  D.SetFlag(r1, "flag", FALSE);
+  D.SetList(r1, "rows");
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  D.Reset(r0);
+  D.Set(r0, "a", "<i>\"'");
+  D.Set(r0, "b", "<i>\"'");
+  D.Set(r0, "long-name_1", "\u{e9}\u{20ac}\u{1d11e}");
+  D.SetFlag(r0, "flag", TRUE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "b", "\n");
+  D.Set(r1, "long-name_1", "{{a}}");
+  D.SetFlag(r1, "flag", TRUE);
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "a", "<i>\"'");
+  D.Set(r2, "long-name_1", "<i>\"'");
+  D.SetFlag(r2, "flag", FALSE);
+  D.Add(r1, "rows", r2);
+  D.Reset(r2);
+  D.Set(r2, "a", "{{a}}");
+  D.Set(r2, "b", "x");
+  D.Set(r2, "long-name_1", "&amp;");
+  D.SetFlag(r2, "flag", TRUE);
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  check("{{! c {{x}}{.{{long-name_1? }}{{#each rows?}}\n  {{gone? }}{{#if rows?}}\r\n{.{{#if flag?}}\r\n{{#if rows?}}\n{.{{/if}}\n\n\t{{#each rows?}}\t{{else}}\t{{/each}}{{a? }}{{a}}{{/if}}\r\n{{long-name_1 }}{{else}}\r\n{{/if}}\r\n}} {{else}}\n{{/each}}\n", TRUE, v,
+    "{.x\n  \r\n{.\r\n{.\n\n\t\t\t\u{e9}\u{20ac}\u{1d11e}\u{e9}\u{20ac}\u{1d11e}\r\nx}} \n  \r\n{.\r\n{.\n\n\t\t&lt;i&gt;&quot;&#x27;&lt;i&gt;&quot;&#x27;\r\n\u{e9}\u{20ac}\u{1d11e}}} ")
+END Case9;
+
+PROCEDURE Case10;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "long-name_1", "\n");
+  D.SetFlag(v, "flag", FALSE);
+  D.SetList(v, "rows");
+  check("  {{#each rows?}}\u{e9} {{'{{'}} x\n{{ long-name_1?}}  {{else}}{{#each rows?}} \n{{/each}} \n  {{#each rows?}}{{'{{'}}  {{/each}}    {{/each}}{.", TRUE, v,
+    "        {.")
+END Case10;
+
+PROCEDURE Case11;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "b", "");
+  D.Set(v, "long-name_1", "\n");
+  D.SetFlag(v, "flag", FALSE);
+  D.SetList(v, "rows");
+  check("{{#each rows}} \n  {{#if a?}}\r\n\u{1d11e}\t{{#if a?}}\n{{ long-name_1}} x\n\u{e9} {.\t{{else}}\n{.{{b?}}  {{#if rows?}} \n{{ long-name_1? }}{{ long-name_1}}  {{/if}} \n\t{{/if}}\n  {{/if}}\r\n\u{1d11e}  {{#each rows?}}\n{{ b?}}  {{/each}}\n\u{1d11e}{{else}} \n{{#if rows?}}\n\n{ {{/if}}\n{{ b?}}{{b? }}{.{{/each}} \n{{b? }}", TRUE, v,
+    " \n\n{. \n")
+END Case11;
+
+PROCEDURE Case12;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "A&B");
+  D.Set(v, "b", "<i>\"'");
+  D.Set(v, "long-name_1", "&amp;");
+  D.SetFlag(v, "flag", TRUE);
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "<i>\"'");
+  D.Set(r0, "b", "<i>\"'");
+  D.Set(r0, "long-name_1", "{{a}}");
+  D.SetFlag(r0, "flag", TRUE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "a", "<i>\"'");
+  D.Set(r1, "b", "A&B");
+  D.Set(r1, "long-name_1", "x");
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "a", "<i>\"'");
+  D.Set(r2, "b", "A&B");
+  D.Set(r2, "long-name_1", "{{a}}");
+  D.SetFlag(r2, "flag", TRUE);
+  D.Add(r1, "rows", r2);
+  D.Reset(r2);
+  D.Set(r2, "a", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r2, "b", "{{a}}");
+  D.Set(r2, "long-name_1", "A&B");
+  D.SetFlag(r2, "flag", FALSE);
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  D.Reset(r0);
+  D.Set(r0, "a", "&amp;");
+  D.Set(r0, "b", "<i>\"'");
+  D.Set(r0, "long-name_1", "{{a}}");
+  D.SetFlag(r0, "flag", FALSE);
+  D.SetList(r0, "rows");
+  D.Add(v, "rows", r0);
+  check("{{#if rows?}}{{#if flag?}}t{{/if}}\u{e9} {{/if}}", FALSE, v,
+    "t\u{e9} ")
+END Case12;
+
+PROCEDURE Case13;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "{{a}}");
+  D.Set(v, "b", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(v, "long-name_1", "x");
+  D.SetFlag(v, "flag", TRUE);
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "{{a}}");
+  D.Set(r0, "b", "&amp;");
+  D.Set(r0, "long-name_1", "<i>\"'");
+  D.SetFlag(r0, "flag", FALSE);
+  D.SetList(r0, "rows");
+  D.Add(v, "rows", r0);
+  check("\t{{#if rows?}}  {{#each rows}}{{! c \n}}\n{   {{else}}{{ a? }}}}  x\n\t{{! c }} \n  {{/each}}  \t{{/if}}{{ long-name_1?}}", TRUE, v,
+    "\t  \n{     \tx")
+END Case13;
+
+PROCEDURE Case14;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(v, "b", "{{a}}");
+  D.Set(v, "long-name_1", "");
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "A&B");
+  D.Set(r0, "b", "<i>\"'");
+  D.Set(r0, "long-name_1", "\n");
+  D.SetFlag(r0, "flag", FALSE);
+  D.Add(v, "rows", r0);
+  D.Reset(r0);
+  D.Set(r0, "a", "A&B");
+  D.Set(r0, "b", "");
+  D.SetFlag(r0, "flag", TRUE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "a", "A&B");
+  D.Set(r1, "b", "<i>\"'");
+  D.Set(r1, "long-name_1", "A&B");
+  D.SetFlag(r1, "flag", FALSE);
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  check("\t{{#if flag?}}{.{{! c {{x}}\r\n\t{{else}}{{! c \n}} \n{{a?}}\u{e9} \t{{/if}}  ", TRUE, v,
+    "\t \n\u{e9}\u{20ac}\u{1d11e}\u{e9} \t  ")
+END Case14;
+
+PROCEDURE Case15;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "b", "");
+  D.SetFlag(v, "flag", FALSE);
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "{{a}}");
+  D.Set(r0, "b", "");
+  D.SetFlag(r0, "flag", FALSE);
+  D.Add(v, "rows", r0);
+  D.Reset(r0);
+  D.Set(r0, "a", "&amp;");
+  D.Set(r0, "b", "&amp;");
+  D.Set(r0, "long-name_1", "<i>\"'");
+  D.SetFlag(r0, "flag", FALSE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "a", "A&B");
+  D.Set(r1, "b", "\n");
+  D.Set(r1, "long-name_1", "x");
+  D.SetFlag(r1, "flag", TRUE);
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "a", "A&B");
+  D.Set(r2, "long-name_1", "A&B");
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  check("{{! c }}\n}}   {{#each rows}}\r\n\u{1d11e}\t{{#if a?}}\t{{/if}}  {{/each}}\r\n}} {{! c }}\r\n", TRUE, v,
+    "}}   \r\n\u{1d11e}\t\t  \r\n\u{1d11e}\t\t  \r\n}} \r\n")
+END Case15;
+
+PROCEDURE Case16;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "<i>\"'");
+  D.Set(v, "b", "&amp;");
+  D.Set(v, "long-name_1", "A&B");
+  D.SetFlag(v, "flag", TRUE);
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "\n");
+  D.Set(r0, "b", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r0, "long-name_1", "\n");
+  D.SetList(r0, "rows");
+  D.Add(v, "rows", r0);
+  check("\t{{! c \n}}{{ a }}\t{{#each rows?}}\t{{/each}}", FALSE, v,
+    "\t<i>\"'\t\t")
+END Case16;
+
+PROCEDURE Case17;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "b", "");
+  D.Set(v, "long-name_1", "{{a}}");
+  D.SetFlag(v, "flag", FALSE);
+  D.SetList(v, "rows");
+  check("\t{{#if rows?}}\t{{/if}}  {{'{{'}}{{#each rows?}}\n{. x\n\n{{/each}}\n", FALSE, v,
+    "\t  {{")
+END Case17;
+
+PROCEDURE Case18;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(v, "b", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(v, "long-name_1", "&amp;");
+  D.SetFlag(v, "flag", FALSE);
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "");
+  D.Set(r0, "b", "x");
+  D.Set(r0, "long-name_1", "\n");
+  D.SetFlag(r0, "flag", TRUE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "a", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r1, "long-name_1", "\n");
+  D.SetFlag(r1, "flag", TRUE);
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "b", "{{a}}");
+  D.Set(r2, "long-name_1", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  D.Reset(r0);
+  D.Set(r0, "a", "x");
+  D.Set(r0, "b", "<i>\"'");
+  D.SetFlag(r0, "flag", FALSE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "b", "x");
+  D.Set(r1, "long-name_1", "{{a}}");
+  D.SetFlag(r1, "flag", FALSE);
+  D.Add(r0, "rows", r1);
+  D.Reset(r1);
+  D.Set(r1, "a", "<i>\"'");
+  D.Set(r1, "b", "\u{e9}\u{20ac}\u{1d11e}");
+  D.SetFlag(r1, "flag", TRUE);
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "a", "");
+  D.Set(r2, "long-name_1", "\u{e9}\u{20ac}\u{1d11e}");
+  D.SetFlag(r2, "flag", TRUE);
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  check("{{b?}}}} }} \t{{#if a?}} \nt\n{ {{#if flag?}} \n}} }} {{#if flag?}}\r\n\t{{#each rows?}} \nt\t{{else}} \n\t{{/each}} \n{.  {{#each rows}}\r\n\u{1d11e} x\n  {{else}}\r\n{{long-name_1? }}  {{/each}}\r\n  {{/if}}\r\n{{/if}} \n\t{{/if}} \n", TRUE, v,
+    "\u{e9}\u{20ac}\u{1d11e}}} }} \t \nt\n{ ")
+END Case18;
+
+PROCEDURE Case19;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "\n");
+  D.Set(v, "b", "<i>\"'");
+  D.Set(v, "long-name_1", "&amp;");
+  D.SetFlag(v, "flag", TRUE);
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "A&B");
+  D.Set(r0, "long-name_1", "{{a}}");
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "a", "A&B");
+  D.Set(r1, "b", "x");
+  D.Set(r1, "long-name_1", "x");
+  D.SetFlag(r1, "flag", TRUE);
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "a", "{{a}}");
+  D.Set(r2, "b", "&amp;");
+  D.Set(r2, "long-name_1", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Add(r1, "rows", r2);
+  D.Reset(r2);
+  D.Set(r2, "a", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r2, "b", "x");
+  D.Set(r2, "long-name_1", "");
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  check("{{ a?}}{{#if a?}} \n  \u{1d11e}{{#each rows?}}{{/each}}{{/if}} \n{{'{{'}}t  ", TRUE, v,
+    "\n \n  \u{1d11e} \n{{t  ")
+END Case19;
+
+PROCEDURE Case20;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "x");
+  D.SetFlag(v, "flag", TRUE);
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "b", "\n");
+  D.SetFlag(r0, "flag", TRUE);
+  D.SetList(r0, "rows");
+  D.Add(v, "rows", r0);
+  D.Reset(r0);
+  D.Set(r0, "a", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r0, "long-name_1", "A&B");
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "b", "");
+  D.Set(r1, "long-name_1", "x");
+  D.SetFlag(r1, "flag", TRUE);
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "b", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r2, "long-name_1", "{{a}}");
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  check("{{#if rows?}}\r\n{{#each rows}}{{#if a?}}{{a?}}\u{e9} \u{1d11e}  {{! c #if}}\r\n{{/if}}{{/each}}{ {{'{{'}}\u{1d11e}{{else}}\r\n{{'{{'}}  {{#each rows?}} \n\u{1d11e}  {{/each}} \n{{/if}}\r\n{{ a}}", TRUE, v,
+    "\u{e9}\u{20ac}\u{1d11e}\u{e9} \u{1d11e}  \r\n{ {{\u{1d11e}x")
+END Case20;
+
+PROCEDURE Case21;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "b", "");
+  D.Set(v, "long-name_1", "\u{e9}\u{20ac}\u{1d11e}");
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "");
+  D.Set(r0, "b", "");
+  D.SetFlag(r0, "flag", TRUE);
+  D.SetList(r0, "rows");
+  D.Add(v, "rows", r0);
+  check("\t{{#each rows?}}\r\n}}   {{#each rows?}}\r\n{{gone? }}  {{else}}\r\n{.  {{/each}}\r\n\t{{else}}\r\n{{long-name_1}}{{b?}}  {{#each rows?}}\r\n  \t{{#each rows?}} \n\t{{#each rows?}}\n{{../long-name_1?}}\t{{/each}}\u{1d11e} x\n{{#if flag?}} \n{{else}} \n}} \u{e9} \u{1d11e}{{/if}} \n\t{{/each}} \n  {{/each}}\r\n{{ b }}\t{{/each}}\r\n", FALSE, v,
+    "}}   \r\n{.  \r\n\r\n")
+END Case21;
+
+PROCEDURE Case22;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "A&B");
+  D.Set(v, "b", "{{a}}");
+  D.Set(v, "long-name_1", "A&B");
+  D.SetFlag(v, "flag", FALSE);
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "{{a}}");
+  D.Set(r0, "long-name_1", "x");
+  D.SetFlag(r0, "flag", TRUE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "a", "{{a}}");
+  D.Set(r1, "b", "&amp;");
+  D.Set(r1, "long-name_1", "A&B");
+  D.SetFlag(r1, "flag", FALSE);
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "a", "{{a}}");
+  D.Set(r2, "b", "x");
+  D.Set(r2, "long-name_1", "\n");
+  D.SetFlag(r2, "flag", FALSE);
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  D.Reset(r0);
+  D.Set(r0, "a", "<i>\"'");
+  D.Set(r0, "b", "A&B");
+  D.Set(r0, "long-name_1", "\n");
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "a", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r1, "b", "\n");
+  D.SetFlag(r1, "flag", FALSE);
+  D.SetList(r1, "rows");
+  D.Add(r0, "rows", r1);
+  D.Reset(r1);
+  D.Set(r1, "a", "<i>\"'");
+  D.Set(r1, "b", "\u{e9}\u{20ac}\u{1d11e}");
+  D.SetFlag(r1, "flag", TRUE);
+  D.SetList(r1, "rows");
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  check("{{a? }}\t{{! c }}\r\n  {{#each rows?}}  {{#if rows?}}  {{#each rows?}}  {{/each}}\n{{long-name_1}}  {{/if}}  {{#each rows?}}\u{e9} {{b? }}\n{{else}}{{b?}}{{ b? }}\t{{#each rows?}}\t{{/each}}{{/each}}  {{else}}\n\t{{! c \n}}  {{/each}} x\n", FALSE, v,
+    "A&B\t\r\n        \nx    \u{e9} &amp;\n          \n\n    \u{e9} \n\n\u{e9} \u{e9}\u{20ac}\u{1d11e}\n   x\n")
+END Case22;
+
+PROCEDURE Case23;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "A&B");
+  D.Set(v, "b", "A&B");
+  D.Set(v, "long-name_1", "\u{e9}\u{20ac}\u{1d11e}");
+  D.SetFlag(v, "flag", TRUE);
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "&amp;");
+  D.Set(r0, "b", "&amp;");
+  D.Set(r0, "long-name_1", "&amp;");
+  D.SetFlag(r0, "flag", FALSE);
+  D.SetList(r0, "rows");
+  D.Add(v, "rows", r0);
+  D.Reset(r0);
+  D.Set(r0, "a", "&amp;");
+  D.Set(r0, "b", "\n");
+  D.Set(r0, "long-name_1", "{{a}}");
+  D.SetFlag(r0, "flag", TRUE);
+  D.SetList(r0, "rows");
+  D.Add(v, "rows", r0);
+  check("  \t{{! c }}\n\t{{#each rows?}}{{#if rows?}}\n\t{{#if flag?}}{{ a}}\t{{else}}\t{{/if}}{{else}}\n  \t{{#each ../rows?}}{{ long-name_1? }}\u{1d11e}  {{! c #if}}\n  {{#each ../rows?}}\n{   {{/each}}\n\t{{else}}\n{{ long-name_1? }}{.\t{{/each}}{{/if}}\n\n\t{{/each}}{{! c }}\r\n", TRUE, v,
+    "\t\n  \t&amp;amp;\u{1d11e}  \n\n{{a}}\u{1d11e}  \n\n\n\n\t\n  \t&amp;amp;\u{1d11e}  \n\n{{a}}\u{1d11e}  \n\n\n\n\t\r\n")
+END Case23;
+
+PROCEDURE Case24;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "{{a}}");
+  D.Set(v, "b", "A&B");
+  D.Set(v, "long-name_1", "&amp;");
+  D.SetFlag(v, "flag", FALSE);
+  check("\t{{#if rows?}}\n{{b}}\u{1d11e}\t{{else}}{{! c \n}}\t{{#each rows?}} \n  {{! c #if}}  \t{{else}} \n  {{ a?}}\u{e9} \t{{/each}} \n\t{{/if}}\t{{! c {{x}}\r\n", FALSE, v,
+    "\t \n  {{a}}\u{e9} \t \n\t\t\r\n")
+END Case24;
+
+PROCEDURE Case25;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "<i>\"'");
+  D.Set(v, "b", "");
+  D.Set(v, "long-name_1", "A&B");
+  D.SetFlag(v, "flag", FALSE);
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r0, "b", "{{a}}");
+  D.Set(r0, "long-name_1", "<i>\"'");
+  D.SetFlag(r0, "flag", FALSE);
+  D.SetList(r0, "rows");
+  D.Add(v, "rows", r0);
+  check("\n{{ long-name_1? }}\t{{#each rows?}}\u{e9} \t{{else}}{{#if rows?}}\r\n  {{#if a?}}\n{{'{{'}}  {{#if a?}}  {.  {{/if}}{{a? }}{{#if a?}} \n{{a}}  {{! c }}{{/if}} \n  {{/if}}\n\t{{#each rows?}}\n{{#each ../rows}} \n{{/each}} \n\t{{/each}}\nt{{else}}\r\n{{/if}}\r\n{{long-name_1? }}\n\t{{/each}}\u{e9} {{long-name_1?}}", FALSE, v,
+    "\nA&B\t\u{e9} \t\u{e9} A&B")
+END Case25;
+
+PROCEDURE Case26;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "b", "{{a}}");
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "x");
+  D.Set(r0, "b", "&amp;");
+  D.Set(r0, "long-name_1", "A&B");
+  D.SetFlag(r0, "flag", TRUE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "a", "{{a}}");
+  D.Set(r1, "b", "&amp;");
+  D.Set(r1, "long-name_1", "\u{e9}\u{20ac}\u{1d11e}");
+  D.SetFlag(r1, "flag", TRUE);
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "a", "<i>\"'");
+  D.Set(r2, "b", "&amp;");
+  D.Set(r2, "long-name_1", "&amp;");
+  D.SetFlag(r2, "flag", TRUE);
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  D.Reset(r0);
+  D.Set(r0, "a", "");
+  D.Set(r0, "b", "\u{e9}\u{20ac}\u{1d11e}");
+  D.SetFlag(r0, "flag", FALSE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "a", "");
+  D.Set(r1, "long-name_1", "A&B");
+  D.SetFlag(r1, "flag", TRUE);
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "a", "<i>\"'");
+  D.Set(r2, "b", "A&B");
+  D.Set(r2, "long-name_1", "{{a}}");
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Reset(r1);
+  D.Set(r1, "a", "&amp;");
+  D.Set(r1, "b", "");
+  D.Set(r1, "long-name_1", "A&B");
+  D.SetList(r1, "rows");
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  check("{{! c \n}}\r\n\u{e9} {{#each rows?}}\r\n{{else}}\r\n{{#each rows?}}\r\n{{../b?}} x\n\t{{#each rows?}}\u{1d11e}\t{{#if a?}}\u{1d11e}\u{1d11e}{{ a? }}\t{{else}}\t{{/if}}{ {{ b?}}\u{e9} \t{{/each}}{{/each}}\r\n{{/each}}\r\n\t{{! c }}", TRUE, v,
+    "\u{e9} \r\n\r\n")
+END Case26;
+
+PROCEDURE Case27;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "");
+  D.Set(v, "b", "A&B");
+  D.Set(v, "long-name_1", "x");
+  D.SetFlag(v, "flag", FALSE);
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "b", "\n");
+  D.Set(r0, "long-name_1", "");
+  D.SetList(r0, "rows");
+  D.Add(v, "rows", r0);
+  D.Reset(r0);
+  D.Set(r0, "b", "A&B");
+  D.Set(r0, "long-name_1", "");
+  D.SetFlag(r0, "flag", FALSE);
+  D.SetList(r0, "rows");
+  D.Add(v, "rows", r0);
+  check(" x\n{{a}}{{#each rows}} \n x\n{{/each}} \n{.{{#each rows}} \n x\nt{{/each}} \n", TRUE, v,
+    " x\n \n x\n \n x\n{. \n x\nt \n x\nt \n")
+END Case27;
+
+PROCEDURE Case28;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(v, "long-name_1", "A&B");
+  D.SetFlag(v, "flag", TRUE);
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "A&B");
+  D.Set(r0, "b", "A&B");
+  D.Set(r0, "long-name_1", "&amp;");
+  D.SetFlag(r0, "flag", FALSE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "a", "x");
+  D.Set(r1, "b", "\n");
+  D.Set(r1, "long-name_1", "");
+  D.SetFlag(r1, "flag", TRUE);
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "a", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r2, "b", "{{a}}");
+  D.Set(r2, "long-name_1", "");
+  D.SetFlag(r2, "flag", TRUE);
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Reset(r1);
+  D.Set(r1, "a", "{{a}}");
+  D.Set(r1, "long-name_1", "\u{e9}\u{20ac}\u{1d11e}");
+  D.SetFlag(r1, "flag", TRUE);
+  D.SetList(r1, "rows");
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  D.Reset(r0);
+  D.Set(r0, "a", "\n");
+  D.Set(r0, "b", "<i>\"'");
+  D.Set(r0, "long-name_1", "<i>\"'");
+  D.Add(v, "rows", r0);
+  check("{{'{{'}}{{a? }}{{#each rows}}\u{1d11e}\u{e9} {{/each}}\t{{#each rows?}}\n  {{! c #if}}{{long-name_1?}}t x\n\t{{else}}\n{{ b }}\u{1d11e}\t{{/each}}\n  ", FALSE, v,
+    "{{\u{e9}\u{20ac}\u{1d11e}\u{1d11e}\u{e9} \u{1d11e}\u{e9} \t\n  &amp;t x\n\n  <i>\"'t x\n\n  ")
+END Case28;
+
+PROCEDURE Case29;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "&amp;");
+  D.Set(v, "b", "{{a}}");
+  D.Set(v, "long-name_1", "<i>\"'");
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "b", "&amp;");
+  D.Set(r0, "long-name_1", "x");
+  D.SetFlag(r0, "flag", TRUE);
+  D.SetList(r0, "rows");
+  D.Add(v, "rows", r0);
+  check("  {{#each rows?}}\n\u{1d11e}  {{else}}\n{{b?}}  {{/each}}\n{{a?}}\u{1d11e}", TRUE, v,
+    "\u{1d11e}  \n&amp;amp;\u{1d11e}")
+END Case29;
+
+PROCEDURE Case30;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "");
+  D.Set(v, "b", "\n");
+  D.Set(v, "long-name_1", "\u{e9}\u{20ac}\u{1d11e}");
+  D.SetFlag(v, "flag", FALSE);
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "<i>\"'");
+  D.Set(r0, "b", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r0, "long-name_1", "&amp;");
+  D.SetFlag(r0, "flag", FALSE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "a", "x");
+  D.Set(r1, "b", "&amp;");
+  D.Set(r1, "long-name_1", "\u{e9}\u{20ac}\u{1d11e}");
+  D.SetFlag(r1, "flag", TRUE);
+  D.SetList(r1, "rows");
+  D.Add(r0, "rows", r1);
+  D.Reset(r1);
+  D.Set(r1, "a", "A&B");
+  D.Set(r1, "b", "");
+  D.Set(r1, "long-name_1", "&amp;");
+  D.SetFlag(r1, "flag", FALSE);
+  D.SetList(r1, "rows");
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  check("{{#if flag?}}{{/if}}  {{#each rows?}}\r\n}}  x\n{{/each}}\r\n", TRUE, v,
+    "  \r\n}}  x\n")
+END Case30;
+
+PROCEDURE Case31;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "");
+  D.Set(v, "b", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(v, "long-name_1", "\u{e9}\u{20ac}\u{1d11e}");
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "b", "<i>\"'");
+  D.Set(r0, "long-name_1", "");
+  D.SetFlag(r0, "flag", TRUE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "a", "\n");
+  D.Set(r1, "b", "{{a}}");
+  D.Set(r1, "long-name_1", "{{a}}");
+  D.SetFlag(r1, "flag", TRUE);
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "a", "&amp;");
+  D.Set(r2, "b", "\n");
+  D.Set(r2, "long-name_1", "{{a}}");
+  D.SetFlag(r2, "flag", TRUE);
+  D.Add(r1, "rows", r2);
+  D.Reset(r2);
+  D.Set(r2, "a", "{{a}}");
+  D.Set(r2, "b", "A&B");
+  D.Set(r2, "long-name_1", "\u{e9}\u{20ac}\u{1d11e}");
+  D.SetFlag(r2, "flag", TRUE);
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Reset(r1);
+  D.Set(r1, "a", "<i>\"'");
+  D.Set(r1, "b", "A&B");
+  D.Set(r1, "long-name_1", "\u{e9}\u{20ac}\u{1d11e}");
+  D.SetList(r1, "rows");
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  D.Reset(r0);
+  D.Set(r0, "a", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r0, "b", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r0, "long-name_1", "");
+  D.SetFlag(r0, "flag", FALSE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "b", "x");
+  D.Set(r1, "long-name_1", "{{a}}");
+  D.SetFlag(r1, "flag", TRUE);
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "a", "&amp;");
+  D.Set(r2, "long-name_1", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Add(r1, "rows", r2);
+  D.Reset(r2);
+  D.Set(r2, "a", "x");
+  D.Set(r2, "long-name_1", "&amp;");
+  D.SetFlag(r2, "flag", FALSE);
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  check("\t{{#each rows}} \n\t{{/each}} \n{{long-name_1}}  {{#each rows?}}\n{{a? }}  {{else}}\n\u{1d11e}\t{{! c }}{{! c \n}}  {{/each}}\n{{ long-name_1?}}", TRUE, v,
+    "\u{e9}\u{20ac}\u{1d11e}  \n  \n\u{e9}\u{20ac}\u{1d11e}  \n\u{e9}\u{20ac}\u{1d11e}")
+END Case31;
+
+PROCEDURE Case32;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "\n");
+  D.Set(v, "b", "x");
+  D.Set(v, "long-name_1", "\n");
+  D.SetFlag(v, "flag", TRUE);
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "x");
+  D.Set(r0, "b", "\n");
+  D.Set(r0, "long-name_1", "&amp;");
+  D.SetFlag(r0, "flag", FALSE);
+  D.SetList(r0, "rows");
+  D.Add(v, "rows", r0);
+  D.Reset(r0);
+  D.Set(r0, "b", "<i>\"'");
+  D.SetFlag(r0, "flag", FALSE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "a", "\n");
+  D.Set(r1, "b", "x");
+  D.Set(r1, "long-name_1", "&amp;");
+  D.SetFlag(r1, "flag", FALSE);
+  D.SetList(r1, "rows");
+  D.Add(r0, "rows", r1);
+  D.Reset(r1);
+  D.Set(r1, "a", "<i>\"'");
+  D.Set(r1, "b", "{{a}}");
+  D.Set(r1, "long-name_1", "");
+  D.SetFlag(r1, "flag", FALSE);
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "a", "<i>\"'");
+  D.Set(r2, "b", "A&B");
+  D.Set(r2, "long-name_1", "&amp;");
+  D.SetFlag(r2, "flag", FALSE);
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  check("  {{#each rows?}}\r\n\t{{#each rows?}}\n{.\t{{/each}}\n}} \t{{! c #if}}  {{/each}}\r\n", TRUE, v,
+    "\n}} \t  {.\t{.\t\n}} \t  \r\n")
+END Case32;
+
+PROCEDURE Case33;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "<i>\"'");
+  D.Set(v, "b", "");
+  D.SetFlag(v, "flag", FALSE);
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "A&B");
+  D.Set(r0, "b", "{{a}}");
+  D.Set(r0, "long-name_1", "{{a}}");
+  D.SetFlag(r0, "flag", FALSE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "a", "");
+  D.Set(r1, "b", "A&B");
+  D.Set(r1, "long-name_1", "&amp;");
+  D.SetFlag(r1, "flag", FALSE);
+  D.SetList(r1, "rows");
+  D.Add(r0, "rows", r1);
+  D.Reset(r1);
+  D.Set(r1, "a", "<i>\"'");
+  D.Set(r1, "b", "&amp;");
+  D.Set(r1, "long-name_1", "<i>\"'");
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "a", "\n");
+  D.Set(r2, "long-name_1", "<i>\"'");
+  D.SetFlag(r2, "flag", FALSE);
+  D.Add(r1, "rows", r2);
+  D.Reset(r2);
+  D.Set(r2, "a", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r2, "b", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r2, "long-name_1", "");
+  D.SetFlag(r2, "flag", FALSE);
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  D.Reset(r0);
+  D.Set(r0, "a", "{{a}}");
+  D.Set(r0, "b", "\n");
+  D.Set(r0, "long-name_1", "\n");
+  D.SetFlag(r0, "flag", TRUE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "a", "");
+  D.Set(r1, "b", "\u{e9}\u{20ac}\u{1d11e}");
+  D.SetFlag(r1, "flag", FALSE);
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "a", "A&B");
+  D.Set(r2, "b", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r2, "long-name_1", "A&B");
+  D.SetFlag(r2, "flag", FALSE);
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  check("\u{1d11e}", FALSE, v,
+    "\u{1d11e}")
+END Case33;
+
+PROCEDURE Case34;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "A&B");
+  D.Set(v, "b", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(v, "long-name_1", "\n");
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r0, "b", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r0, "long-name_1", "&amp;");
+  D.SetFlag(r0, "flag", FALSE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "a", "\n");
+  D.Set(r1, "b", "");
+  D.Set(r1, "long-name_1", "");
+  D.SetFlag(r1, "flag", TRUE);
+  D.SetList(r1, "rows");
+  D.Add(r0, "rows", r1);
+  D.Reset(r1);
+  D.Set(r1, "a", "{{a}}");
+  D.Set(r1, "b", "\n");
+  D.Set(r1, "long-name_1", "");
+  D.SetFlag(r1, "flag", FALSE);
+  D.SetList(r1, "rows");
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  D.Reset(r0);
+  D.Set(r0, "b", "x");
+  D.Set(r0, "long-name_1", "\u{e9}\u{20ac}\u{1d11e}");
+  D.SetFlag(r0, "flag", TRUE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "a", "<i>\"'");
+  D.Set(r1, "b", "A&B");
+  D.Set(r1, "long-name_1", "<i>\"'");
+  D.SetFlag(r1, "flag", TRUE);
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "a", "{{a}}");
+  D.Set(r2, "b", "x");
+  D.Set(r2, "long-name_1", "");
+  D.SetFlag(r2, "flag", FALSE);
+  D.Add(r1, "rows", r2);
+  D.Reset(r2);
+  D.Set(r2, "b", "{{a}}");
+  D.Set(r2, "long-name_1", "<i>\"'");
+  D.SetFlag(r2, "flag", TRUE);
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Reset(r1);
+  D.Set(r1, "a", "x");
+  D.Set(r1, "b", "\n");
+  D.Set(r1, "long-name_1", "A&B");
+  D.SetFlag(r1, "flag", FALSE);
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "a", "A&B");
+  D.Set(r2, "b", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r2, "long-name_1", "");
+  D.SetFlag(r2, "flag", TRUE);
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  check("  {{#if rows?}}\r\n{{#each rows?}}  {{#if flag?}}{{#if flag?}}\r\n\u{e9} {{else}}\r\n\u{e9} {.{{/if}}\r\n  {{/if}}{{ long-name_1?}}{{'{{'}}{{long-name_1? }}\t{{#if rows?}}\r\n{{a?}}{{#each rows?}} \n{{/each}} \n\u{e9} \t{{/if}}\r\n{{else}}{{/each}}{{a?}}  {{#each rows?}} \n\u{e9} {{#each rows?}} \nt{.\n{{/each}} \n{.t  {{else}} \n  {{#if flag?}}\r\n    {{else}}\r\n  {{#if a?}}{{ a?}}\u{1d11e}}}   {{/if}}\t{{#each rows?}}\r\n\u{e9} \t{{else}}\r\n\t{{/each}}\r\n{ t{{#each rows}}\n{.{{ b? }}{{ b}}{{/each}}  {{/if}}\r\n{{#each rows?}}{{else}}\u{e9} {{/each}} x\n{   {{/each}} \n  {{#if flag?}}{{ b?}}\n  {{#if rows?}}  {{#each rows}}\r\n{{b }}  {{else}}\r\n{{b? }}{.  {{/each}}\r\n{ {{ long-name_1}}{.  {{#if a?}}{{long-name_1?}}  {{/if}}  {{else}}\u{e9}   {{! c #if}}{{a?}}  {{#each rows}}  {{/each}}{{#each rows}}  {{ ../b? }}{{long-name_1? }}{{'{{'}}{{else}}\t{{! c {{x}}{ { \u{e9} {{/each}}  {{/if}} x\n  {{#if rows?}}\n\n{ {{ a? }}  {{else}}\n{{b? }}}} {{long-name_1}}  {{#each rows?}}{   {{else}}t{{'{{'}}  {{/each}}}}   {{/if}}\n  {{else}}{{a}}  {{/if}}  {{else}}\r\n{{long-name_1? }}{{#each rows?}}\r\n{{/each}}\r\n  {{/if}}\r\n{{ long-name_1 }}\t{{#each rows?}}{{long-name_1? }}{{../gone? }}\t{{/each}}t", TRUE, v,
+    "  &amp;amp;{{&amp;amp;\t\r\n\u{e9}\u{20ac}\u{1d11e} \n \n\u{e9} \t\r\n  \r\n\u{e9} \r\n  \u{e9}\u{20ac}\u{1d11e}{{\u{e9}\u{20ac}\u{1d11e}\t\r\n \n \n\u{e9} \t\r\nA&amp;B   \n\u{e9}  \nt{.\n \nt{.\n{.t   \n\u{e9}  \nt{.\n \nt{.\n{.t   \n  A&amp;B    \n\t&amp;amp;\t\u{e9}\u{20ac}\u{1d11e}\tt")
+END Case34;
+
+PROCEDURE Case35;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "\n");
+  D.Set(v, "b", "&amp;");
+  D.Set(v, "long-name_1", "\n");
+  D.SetFlag(v, "flag", FALSE);
+  check("\t{{#each rows?}}\r\n{{b}}\n\t{{#each rows}}\t{{else}}\u{e9} {.  {{! c \n}}\n\t{{/each}} x\n{{ a?}}\t{{/each}}\r\nt", FALSE, v,
+    "\r\nt")
+END Case35;
+
+PROCEDURE Case36;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "\n");
+  D.Set(v, "b", "x");
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "b", "{{a}}");
+  D.Set(r0, "long-name_1", "\n");
+  D.SetFlag(r0, "flag", TRUE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "b", "<i>\"'");
+  D.Set(r1, "long-name_1", "\n");
+  D.SetFlag(r1, "flag", TRUE);
+  D.SetList(r1, "rows");
+  D.Add(r0, "rows", r1);
+  D.Reset(r1);
+  D.Set(r1, "a", "{{a}}");
+  D.Set(r1, "b", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r1, "long-name_1", "A&B");
+  D.SetFlag(r1, "flag", FALSE);
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "a", "{{a}}");
+  D.Set(r2, "b", "&amp;");
+  D.Set(r2, "long-name_1", "x");
+  D.SetFlag(r2, "flag", FALSE);
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  D.Reset(r0);
+  D.Set(r0, "b", "x");
+  D.Set(r0, "long-name_1", "\n");
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "a", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r1, "b", "x");
+  D.SetFlag(r1, "flag", TRUE);
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "a", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r2, "b", "\n");
+  D.Set(r2, "long-name_1", "\u{e9}\u{20ac}\u{1d11e}");
+  D.SetFlag(r2, "flag", FALSE);
+  D.Add(r1, "rows", r2);
+  D.Reset(r2);
+  D.Set(r2, "a", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r2, "b", "&amp;");
+  D.Set(r2, "long-name_1", "{{a}}");
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Reset(r1);
+  D.Set(r1, "a", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r1, "b", "");
+  D.Set(r1, "long-name_1", "A&B");
+  D.SetList(r1, "rows");
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  check("\u{e9} {{#if flag?}}\u{1d11e}  {{#each rows?}}\r\n{{ b? }}{{#if a?}}\u{1d11e}{{#if rows?}}{{../b? }}{{else}}}} {.{{/if}}{{/if}}\t{{#if rows?}} \n\u{e9} {{b }}{ {{'{{'}}\t{{else}} \n\t{{/if}} \n{   {{/each}}\r\n\u{1d11e}t{.{{/if}}  ", TRUE, v,
+    "\u{e9}   ")
+END Case36;
+
+PROCEDURE Case37;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "\n");
+  D.Set(v, "b", "&amp;");
+  D.Set(v, "long-name_1", "");
+  D.SetFlag(v, "flag", TRUE);
+  D.SetList(v, "rows");
+  check("\u{e9} \t{{#each rows?}}\r\n{.{{#if rows?}}\r\n{{/if}}\r\n\t{{else}}\r\n{{ a?}}  {{#each rows}} \n  {{else}} \n  {{#each rows?}}\n  {{/each}}\n  {{/each}} \n\t{{/each}}\r\n", TRUE, v,
+    "\u{e9} \t\n  ")
+END Case37;
+
+PROCEDURE Case38;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "");
+  D.Set(v, "b", "");
+  D.Set(v, "long-name_1", "x");
+  D.SetFlag(v, "flag", FALSE);
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "A&B");
+  D.Set(r0, "b", "A&B");
+  D.Set(r0, "long-name_1", "<i>\"'");
+  D.SetFlag(r0, "flag", TRUE);
+  D.SetList(r0, "rows");
+  D.Add(v, "rows", r0);
+  check("  {{#if a?}}\r\n\u{e9} {{ a }}\n  {{/if}}\r\n{{#if a?}} \n\t{{#if a?}}\n  {{#each rows}}\t{{#each rows?}}{{a? }}{{../a }}{{long-name_1 }}\t{{/each}}{{ a?}}}}  x\n  {{else}}{{#if rows?}}\n{.\u{1d11e}\u{1d11e}\u{e9} }} {{/if}}\n  {{/each}}\t{{/if}}\n{ {{else}} \n{{b? }}{{! c #if}}\r\n{ {{/if}} \n", FALSE, v,
+    " \n\r\n{  \n")
+END Case38;
+
+PROCEDURE Case39;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "b", "");
+  D.SetFlag(v, "flag", TRUE);
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "&amp;");
+  D.Set(r0, "b", "\n");
+  D.Set(r0, "long-name_1", "\u{e9}\u{20ac}\u{1d11e}");
+  D.SetFlag(r0, "flag", TRUE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "long-name_1", "");
+  D.SetFlag(r1, "flag", FALSE);
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  D.Reset(r0);
+  D.Set(r0, "a", "");
+  D.Set(r0, "b", "A&B");
+  D.Set(r0, "long-name_1", "A&B");
+  D.SetFlag(r0, "flag", TRUE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "a", "A&B");
+  D.Set(r1, "b", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r1, "long-name_1", "&amp;");
+  D.SetFlag(r1, "flag", TRUE);
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "a", "\n");
+  D.Set(r2, "long-name_1", "x");
+  D.SetFlag(r2, "flag", FALSE);
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  check("\n}}   {{#if rows?}}\r\n  {{b }}  {{#if rows?}}\n{{ b?}}\t{{! c {{x}} \n  {{else}}\n{{b}}  {{/if}}\n  {{else}}\r\n{{b?}}  {{#each rows}}\n\t{{#each rows?}} \n{ \t{{/each}} \n  {{/each}}\n\u{e9} {{#if a?}} \n{{#each rows?}}{{ b? }}{{/each}}{{long-name_1}}\u{1d11e}{{'{{'}}{{/if}} \n  {{/if}}\r\n}} ", TRUE, v,
+    "\n}}   \r\n    \n\t \n\n}} ")
+END Case39;
+
+PROCEDURE Case40;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "\n");
+  D.Set(v, "b", "x");
+  D.Set(v, "long-name_1", "x");
+  D.SetFlag(v, "flag", TRUE);
+  D.SetList(v, "rows");
+  check("{{a}}{{ long-name_1? }}t{{#each rows}} \n\t{{#if flag?}}\r\n\t{{/if}}\r\n{{/each}} \n", FALSE, v,
+    "\nxt")
+END Case40;
+
+PROCEDURE Case41;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(v, "b", "<i>\"'");
+  D.Set(v, "long-name_1", "\u{e9}\u{20ac}\u{1d11e}");
+  D.SetList(v, "rows");
+  check("  {{#if rows?}} \n{{'{{'}}{{'{{'}}{{#if flag?}}\t{{#each rows?}}  {{#if a?}}{{! c #if}} \n\t{{! c }}\r\n{{ ../b }}  {{/if}}\t{{else}}{{'{{'}}\t{{/each}}  {{#if rows?}}  {{/if}}{{else}}\n{{/if}}  {{else}} \n{{ long-name_1? }}  {{/if}} \n{{b?}}{{a? }}{{a? }}{{ b?}}", TRUE, v,
+    " \n\u{e9}\u{20ac}\u{1d11e}   \n&lt;i&gt;&quot;&#x27;\u{e9}\u{20ac}\u{1d11e}\u{e9}\u{20ac}\u{1d11e}&lt;i&gt;&quot;&#x27;")
+END Case41;
+
+PROCEDURE Case42;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "b", "");
+  D.Set(v, "long-name_1", "{{a}}");
+  D.SetFlag(v, "flag", FALSE);
+  D.SetList(v, "rows");
+  check("  {{#if a?}}}} {.  {{else}}  t\t{{! c {{x}}\r\n  {{/if}}", TRUE, v,
+    "    t\t\r\n")
+END Case42;
+
+PROCEDURE Case43;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "&amp;");
+  D.Set(v, "b", "x");
+  D.Set(v, "long-name_1", "{{a}}");
+  D.SetFlag(v, "flag", FALSE);
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "{{a}}");
+  D.Set(r0, "b", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r0, "long-name_1", "");
+  D.SetFlag(r0, "flag", TRUE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "long-name_1", "\n");
+  D.SetFlag(r1, "flag", FALSE);
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "a", "\n");
+  D.Set(r2, "b", "{{a}}");
+  D.Set(r2, "long-name_1", "{{a}}");
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  D.Reset(r0);
+  D.Set(r0, "a", "{{a}}");
+  D.Set(r0, "b", "&amp;");
+  D.Set(r0, "long-name_1", "\n");
+  D.SetFlag(r0, "flag", TRUE);
+  D.SetList(r0, "rows");
+  D.Add(v, "rows", r0);
+  check("\u{e9} { {{#each rows}}\t{{#if rows?}}\n}} \t{{/if}}\n\u{1d11e}{{/each}}\t{{#if a?}} \n\u{e9} {{ long-name_1?}}\t{{/if}} \n{{'{{'}}", TRUE, v,
+    "\u{e9} { \t\n}} \t\n\u{1d11e}\t\n\u{1d11e}\t \n\u{e9} {{a}}\t \n{{")
+END Case43;
+
+PROCEDURE Case44;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "");
+  D.Set(v, "b", "x");
+  D.SetFlag(v, "flag", FALSE);
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "");
+  D.Set(r0, "b", "{{a}}");
+  D.Set(r0, "long-name_1", "A&B");
+  D.SetFlag(r0, "flag", FALSE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "a", "\n");
+  D.Set(r1, "b", "");
+  D.Set(r1, "long-name_1", "A&B");
+  D.SetFlag(r1, "flag", TRUE);
+  D.SetList(r1, "rows");
+  D.Add(r0, "rows", r1);
+  D.Reset(r1);
+  D.Set(r1, "b", "x");
+  D.Set(r1, "long-name_1", "");
+  D.SetFlag(r1, "flag", TRUE);
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "a", "{{a}}");
+  D.Set(r2, "b", "A&B");
+  D.Set(r2, "long-name_1", "");
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  check("{{#if a?}}\n\u{1d11e}\u{1d11e}{{ b}}{{else}}\n  {{#each rows?}} \n{{#each rows?}}\n\t{{#each ../rows?}}\t{{/each}}{{ a?}}}} {{long-name_1? }}{{else}}\n{{ a?}}{ {{/each}}\n  {{#each ../rows?}}  {{#if flag?}}\r\n{{long-name_1 }}{{ a}}{. x\n  {{/if}}\r\n  {{/each}}\u{e9} \u{1d11e}{{ a? }}  {{/each}} \n{{/if}}\n  {{#each rows?}} \n  {{/each}} \n", FALSE, v,
+    "\n\t\t\t\n}} A&B\t\t\t}} \n      \u{e9} \u{1d11e}   \n")
+END Case44;
+
+PROCEDURE Case45;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(v, "long-name_1", "\n");
+  D.SetFlag(v, "flag", FALSE);
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "&amp;");
+  D.Set(r0, "b", "\n");
+  D.Set(r0, "long-name_1", "\u{e9}\u{20ac}\u{1d11e}");
+  D.SetFlag(r0, "flag", TRUE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "a", "\n");
+  D.Set(r1, "b", "{{a}}");
+  D.Set(r1, "long-name_1", "\n");
+  D.SetFlag(r1, "flag", TRUE);
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "a", "x");
+  D.Set(r2, "b", "");
+  D.Set(r2, "long-name_1", "");
+  D.SetFlag(r2, "flag", FALSE);
+  D.Add(r1, "rows", r2);
+  D.Reset(r2);
+  D.Set(r2, "a", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r2, "b", "");
+  D.Set(r2, "long-name_1", "");
+  D.SetFlag(r2, "flag", TRUE);
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  check("\t{{#if a?}} \n  }} \t{{! c }} \n{{a }}\t{{/if}} \n  {{ a?}}{{ long-name_1? }}  {{! c \n}}", FALSE, v,
+    "  }} \t \n\u{e9}\u{20ac}\u{1d11e}\t \n  \u{e9}\u{20ac}\u{1d11e}\n  ")
+END Case45;
+
+PROCEDURE Case46;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "A&B");
+  D.Set(v, "b", "\u{e9}\u{20ac}\u{1d11e}");
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "b", "\u{e9}\u{20ac}\u{1d11e}");
+  D.SetFlag(r0, "flag", FALSE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "a", "");
+  D.Set(r1, "b", "A&B");
+  D.SetFlag(r1, "flag", FALSE);
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "a", "");
+  D.Set(r2, "long-name_1", "");
+  D.SetFlag(r2, "flag", TRUE);
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Reset(r1);
+  D.Set(r1, "a", "<i>\"'");
+  D.Set(r1, "long-name_1", "&amp;");
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "a", "{{a}}");
+  D.Set(r2, "b", "");
+  D.Set(r2, "long-name_1", "<i>\"'");
+  D.SetFlag(r2, "flag", TRUE);
+  D.Add(r1, "rows", r2);
+  D.Reset(r2);
+  D.Set(r2, "a", "\n");
+  D.Set(r2, "b", "");
+  D.Set(r2, "long-name_1", "");
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  D.Reset(r0);
+  D.Set(r0, "a", "A&B");
+  D.Set(r0, "b", "A&B");
+  D.Set(r0, "long-name_1", "x");
+  D.SetList(r0, "rows");
+  D.Add(v, "rows", r0);
+  check("\t{{#if flag?}} \n{{#each rows?}}\n  }} {{/each}}\n{{! c {{x}}\n{{ long-name_1?}}t\u{e9} \t{{else}} \n{{ a?}}    \t{{/if}} \n", FALSE, v,
+    " \nA&B    \t \n")
+END Case46;
+
+PROCEDURE Case47;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "\n");
+  D.Set(v, "b", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(v, "long-name_1", "x");
+  D.SetFlag(v, "flag", FALSE);
+  D.SetList(v, "rows");
+  check("\t{{#each rows?}}\r\n\u{e9} {.\t{{/each}}\r\n  {{#each rows?}}t{{'{{'}}{{b? }}  {{/each}}  {{! c #if}}\t{{#if a?}}\n{{ long-name_1? }}{{#if rows?}}{{#each rows?}} \n{ {{/each}} \n  {{#each rows?}}\n\t{{#if a?}}t\u{1d11e}{{ ../a }}\t{{/if}}{{ b? }}}} {{ b?}}  {{/each}}\n{.}} {{/if}}\t{{/if}}\n{{long-name_1?}}", TRUE, v,
+    "\r\n    \t\nx\t\nx")
+END Case47;
+
+PROCEDURE Case48;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "A&B");
+  D.Set(v, "b", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(v, "long-name_1", "x");
+  D.SetFlag(v, "flag", FALSE);
+  D.SetList(v, "rows");
+  check("{{#if a?}}\r\n  {{'{{'}}{{long-name_1}}{{ b? }}{{/if}}\r\n{{ a? }}\n{{long-name_1? }}", TRUE, v,
+    "  {{x\u{e9}\u{20ac}\u{1d11e}\r\nA&amp;B\nx")
+END Case48;
+
+PROCEDURE Case49;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "\n");
+  D.Set(v, "b", "\u{e9}\u{20ac}\u{1d11e}");
+  D.SetFlag(v, "flag", FALSE);
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "\n");
+  D.Set(r0, "b", "\n");
+  D.SetFlag(r0, "flag", TRUE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "a", "&amp;");
+  D.Set(r1, "b", "A&B");
+  D.Set(r1, "long-name_1", "A&B");
+  D.SetList(r1, "rows");
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  check("{{#each rows?}}\t{{#each rows?}}\n{{ ../../b}}  {{#if rows?}} \n{{#if rows?}}\n{{ b }}{{/if}}\n{{a}}t{{#if a?}} \n{{/if}} \n\u{e9}   {{else}} \n  {{/if}} \n{{ a? }}}} \t{{/each}}\n\t{{#if flag?}} \n{{long-name_1?}}\t{{/if}} \n\u{e9} {{else}}\u{1d11e}{{ a? }}{{/each}}", TRUE, v,
+    "\t\n\u{e9}\u{20ac}\u{1d11e}   \n&amp;amp;}} \t\n\t \n\u{e9} ")
+END Case49;
+
+PROCEDURE Case50;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "");
+  D.Set(v, "b", "");
+  D.Set(v, "long-name_1", "&amp;");
+  D.SetList(v, "rows");
+  check("{{#each rows?}}{{ a }} x\n{{ b}}{{else}}{{/each}}\t{{#if rows?}}\t{{else}}{.{{#each rows}}\r\n{{'{{'}}  {{! c }}{{ a }}{{/each}}\r\n  {{! c }}{{#if flag?}}\r\n{{ long-name_1?}}{{a?}}\u{e9} {{/if}}\r\n\t{{/if}} x\n{{ b?}}}} ", TRUE, v,
+    "\t{.\r\n  \r\n\t x\n}} ")
+END Case50;
+
+PROCEDURE Case51;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "&amp;");
+  D.Set(v, "b", "x");
+  D.Set(v, "long-name_1", "\n");
+  D.SetList(v, "rows");
+  check("  {{#if flag?}}{{#each rows}}\n{{else}}\n{{/each}}\n  {{else}}  {{/if}}{{ a?}}{{ a}}{{long-name_1 }}", FALSE, v,
+    "    &amp;&amp;\n")
+END Case51;
+
+PROCEDURE Case52;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "{{a}}");
+  D.Set(v, "long-name_1", "\u{e9}\u{20ac}\u{1d11e}");
+  D.SetFlag(v, "flag", TRUE);
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "<i>\"'");
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "b", "{{a}}");
+  D.Set(r1, "long-name_1", "A&B");
+  D.SetFlag(r1, "flag", FALSE);
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "a", "");
+  D.Set(r2, "b", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r2, "long-name_1", "x");
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Reset(r1);
+  D.Set(r1, "a", "&amp;");
+  D.Set(r1, "b", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r1, "long-name_1", "&amp;");
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "a", "x");
+  D.Set(r2, "b", "\u{e9}\u{20ac}\u{1d11e}");
+  D.SetFlag(r2, "flag", TRUE);
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  D.Reset(r0);
+  D.Set(r0, "a", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r0, "b", "&amp;");
+  D.Set(r0, "long-name_1", "&amp;");
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "a", "<i>\"'");
+  D.Set(r1, "long-name_1", "{{a}}");
+  D.SetFlag(r1, "flag", TRUE);
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "a", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r2, "b", "A&B");
+  D.Set(r2, "long-name_1", "&amp;");
+  D.SetFlag(r2, "flag", FALSE);
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  check("{.  {{#each rows?}}{{#if a?}}{{/if}}}}   {{/each}}t", FALSE, v,
+    "{.  }}   }}   t")
+END Case52;
+
+PROCEDURE Case53;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "{{a}}");
+  D.Set(v, "b", "x");
+  D.SetFlag(v, "flag", FALSE);
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "b", "A&B");
+  D.SetFlag(r0, "flag", FALSE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "a", "<i>\"'");
+  D.Set(r1, "b", "x");
+  D.Set(r1, "long-name_1", "x");
+  D.SetFlag(r1, "flag", FALSE);
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "a", "A&B");
+  D.Set(r2, "long-name_1", "");
+  D.SetFlag(r2, "flag", TRUE);
+  D.Add(r1, "rows", r2);
+  D.Reset(r2);
+  D.Set(r2, "a", "{{a}}");
+  D.Set(r2, "b", "");
+  D.SetFlag(r2, "flag", TRUE);
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  check("  {{#if rows?}}\r\n{{a?}}{ {{b?}}{{#if flag?}}{{/if}}  {{else}}\r\n  {{/if}}\r\n\n", TRUE, v,
+    "{{a}}{ x  \n")
+END Case53;
+
+PROCEDURE Case54;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "{{a}}");
+  D.Set(v, "b", "x");
+  D.Set(v, "long-name_1", "A&B");
+  D.SetFlag(v, "flag", FALSE);
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "b", "");
+  D.SetFlag(r0, "flag", TRUE);
+  D.SetList(r0, "rows");
+  D.Add(v, "rows", r0);
+  D.Reset(r0);
+  D.Set(r0, "a", "\n");
+  D.Set(r0, "long-name_1", "");
+  D.SetFlag(r0, "flag", FALSE);
+  D.SetList(r0, "rows");
+  D.Add(v, "rows", r0);
+  check("\t{{#if flag?}}\r\n  {{#each rows?}}}} \t{{#each rows?}} \n\t{{/each}} \nt{{../a}}    {{else}}  {{/each}}\t{{/if}}\r\n{ {{ a}}}} {{ a? }}", TRUE, v,
+    "\r\n{ {{a}}}} {{a}}")
+END Case54;
+
+PROCEDURE Case55;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "&amp;");
+  D.Set(v, "b", "{{a}}");
+  D.Set(v, "long-name_1", "&amp;");
+  D.SetFlag(v, "flag", FALSE);
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "b", "<i>\"'");
+  D.Set(r0, "long-name_1", "\u{e9}\u{20ac}\u{1d11e}");
+  D.SetList(r0, "rows");
+  D.Add(v, "rows", r0);
+  check("{{#each rows}}{{a? }}  { { {{else}}{  x\n{{/each}}", TRUE, v,
+    "  { { ")
+END Case55;
+
+PROCEDURE Case56;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "A&B");
+  D.Set(v, "b", "{{a}}");
+  D.Set(v, "long-name_1", "\n");
+  D.SetFlag(v, "flag", TRUE);
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r0, "b", "<i>\"'");
+  D.Set(r0, "long-name_1", "{{a}}");
+  D.SetFlag(r0, "flag", TRUE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "a", "A&B");
+  D.Set(r1, "b", "");
+  D.Set(r1, "long-name_1", "x");
+  D.SetList(r1, "rows");
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  check("}} {.{{#if rows?}}t{{else}}\n{{long-name_1? }}\u{1d11e}{{ b? }}{{/if}}}} ", TRUE, v,
+    "}} {.t}} ")
+END Case56;
+
+PROCEDURE Case57;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "x");
+  D.Set(v, "b", "\u{e9}\u{20ac}\u{1d11e}");
+  D.SetFlag(v, "flag", TRUE);
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "{{a}}");
+  D.Set(r0, "b", "A&B");
+  D.Set(r0, "long-name_1", "x");
+  D.SetFlag(r0, "flag", TRUE);
+  D.SetList(r0, "rows");
+  D.Add(v, "rows", r0);
+  check("{{#if a?}}{{long-name_1?}}{{/if}}\t{{! c \n}}\n", TRUE, v,
+    "\t\n")
+END Case57;
+
+PROCEDURE Case58;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "");
+  D.Set(v, "b", "{{a}}");
+  D.Set(v, "long-name_1", "A&B");
+  D.SetFlag(v, "flag", TRUE);
+  D.SetList(v, "rows");
+  check("\t{{#each rows}}\r\n}} \u{1d11e}t\t{{else}}\r\n\u{e9} {{long-name_1}}{{ a? }}\t{{/each}}\r\n", FALSE, v,
+    "\r\n\u{e9} A&B\t\r\n")
+END Case58;
+
+PROCEDURE Case59;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "b", "\n");
+  D.Set(v, "long-name_1", "\n");
+  D.SetFlag(v, "flag", FALSE);
+  D.SetList(v, "rows");
+  check("  {{#each rows?}} \nt{{ b? }}  {{/each}} \n\t{{#each rows}}\n  {{ b? }}{{long-name_1}}t\u{e9} \t{{/each}}\n x\n", TRUE, v,
+    " \n\n x\n")
+END Case59;
+
+PROCEDURE Case60;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "");
+  D.Set(v, "b", "\n");
+  D.Set(v, "long-name_1", "");
+  D.SetFlag(v, "flag", FALSE);
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "<i>\"'");
+  D.Set(r0, "b", "<i>\"'");
+  D.Set(r0, "long-name_1", "&amp;");
+  D.SetFlag(r0, "flag", TRUE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "a", "A&B");
+  D.Set(r1, "b", "\n");
+  D.Set(r1, "long-name_1", "A&B");
+  D.SetFlag(r1, "flag", TRUE);
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "a", "");
+  D.Set(r2, "b", "\n");
+  D.Set(r2, "long-name_1", "&amp;");
+  D.SetFlag(r2, "flag", TRUE);
+  D.Add(r1, "rows", r2);
+  D.Reset(r2);
+  D.Set(r2, "a", "&amp;");
+  D.Set(r2, "b", "A&B");
+  D.Set(r2, "long-name_1", "{{a}}");
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Reset(r1);
+  D.Set(r1, "a", "x");
+  D.Set(r1, "b", "&amp;");
+  D.Set(r1, "long-name_1", "A&B");
+  D.SetList(r1, "rows");
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  check("{{ long-name_1?}}\t{{#each rows?}}\r\n{{ a?}}  {{#if flag?}}{{'{{'}}  {{#if a?}}{{b?}}  {{/if}}  {{/if}}\u{1d11e}\t{{else}}\r\n  {{! c #if}}{{long-name_1? }}\n\t{{/each}}\r\n  {{#if a?}}{{ a?}}\u{1d11e}{   {{#if flag?}}\r\n}}   {{/if}}\r\n  {{else}}{.{   {{#each rows?}} x\n  {{/each}}{{ a?}}{.  {{/if}}\u{e9} }} ", TRUE, v,
+    "\t\r\n&lt;i&gt;&quot;&#x27;  {{  &lt;i&gt;&quot;&#x27;    \u{1d11e}\t  {.{    x\n  {.  \u{e9} }} ")
+END Case60;
+
+PROCEDURE Case61;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "<i>\"'");
+  D.Set(v, "b", "&amp;");
+  D.Set(v, "long-name_1", "&amp;");
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r0, "b", "A&B");
+  D.Set(r0, "long-name_1", "A&B");
+  D.SetFlag(r0, "flag", FALSE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "a", "A&B");
+  D.Set(r1, "b", "\u{e9}\u{20ac}\u{1d11e}");
+  D.SetFlag(r1, "flag", TRUE);
+  D.SetList(r1, "rows");
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  check("\n{ {{#each rows}}{ {{ a}}{{else}}{{/each}}\n", FALSE, v,
+    "\n{ { \u{e9}\u{20ac}\u{1d11e}\n")
+END Case61;
+
+PROCEDURE Case62;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(v, "b", "");
+  D.Set(v, "long-name_1", "\n");
+  D.SetFlag(v, "flag", FALSE);
+  D.SetList(v, "rows");
+  check("\t{{#if flag?}}\r\n{.{{ long-name_1?}}\t{{/if}}\r\n  {{! c {{x}}\n{{ long-name_1}}}} { ", FALSE, v,
+    "\r\n\n}} { ")
+END Case62;
+
+PROCEDURE Case63;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "A&B");
+  D.Set(v, "b", "{{a}}");
+  D.Set(v, "long-name_1", "<i>\"'");
+  D.SetFlag(v, "flag", TRUE);
+  D.SetList(v, "rows");
+  check("{  x\n{{a}}  {{#if rows?}}\r\n{{ a? }}   x\n x\n    {{/if}}\r\n\u{1d11e}", TRUE, v,
+    "{  x\nA&amp;B  \u{1d11e}")
+END Case63;
+
+PROCEDURE Case64;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "{{a}}");
+  D.Set(v, "long-name_1", "x");
+  D.SetFlag(v, "flag", FALSE);
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "");
+  D.Set(r0, "b", "{{a}}");
+  D.Set(r0, "long-name_1", "<i>\"'");
+  D.SetFlag(r0, "flag", FALSE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "a", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r1, "long-name_1", "A&B");
+  D.SetFlag(r1, "flag", FALSE);
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "a", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r2, "b", "");
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Reset(r1);
+  D.Set(r1, "a", "");
+  D.Set(r1, "b", "A&B");
+  D.SetFlag(r1, "flag", FALSE);
+  D.SetList(r1, "rows");
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  check("{{a }}  \t{{#each rows?}} \n{{#each rows}}\r\n{{/each}}\r\n{{ a?}}\t{{else}} \n\t{{/each}} \n\n", TRUE, v,
+    "{{a}}  \t \n\t\n")
+END Case64;
+
+PROCEDURE Case65;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "b", "{{a}}");
+  D.Set(v, "long-name_1", "&amp;");
+  D.SetFlag(v, "flag", TRUE);
+  D.SetList(v, "rows");
+  check("  {{#each rows?}}\r\n  {{else}}\r\n{{a? }}{{long-name_1 }}{.  {{/each}}\r\n  {{ a? }}}} ", TRUE, v,
+    "&amp;amp;{.  \r\n  }} ")
+END Case65;
+
+PROCEDURE Case66;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(v, "b", "\n");
+  D.Set(v, "long-name_1", "x");
+  D.SetFlag(v, "flag", FALSE);
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r0, "b", "&amp;");
+  D.Set(r0, "long-name_1", "{{a}}");
+  D.SetFlag(r0, "flag", FALSE);
+  D.SetList(r0, "rows");
+  D.Add(v, "rows", r0);
+  check("{{ b }}{{b? }}{.\t{{! c #if}}\t{{#if a?}}{{ b?}}{.}} \t{{/if}}", TRUE, v,
+    "\n\n{.\t\t\n{.}} \t")
+END Case66;
+
+PROCEDURE Case67;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(v, "b", "&amp;");
+  D.Set(v, "long-name_1", "\n");
+  D.SetFlag(v, "flag", FALSE);
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "b", "");
+  D.Set(r0, "long-name_1", "A&B");
+  D.SetFlag(r0, "flag", FALSE);
+  D.SetList(r0, "rows");
+  D.Add(v, "rows", r0);
+  check("\t{{! c }}{{ b}}{{#each rows?}}\r\n{{else}}\r\n\u{e9} {{'{{'}}{{a?}}  {{#each rows?}}\n  {{#if rows?}}{{#if flag?}}{{b? }}}} {{else}}{{/if}}  {{/if}}\u{e9}     {{/each}}\n  {{/each}}\r\n", TRUE, v,
+    "\t&amp;amp;\r\n")
+END Case67;
+
+PROCEDURE Case68;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "");
+  D.Set(v, "b", "");
+  D.Set(v, "long-name_1", "{{a}}");
+  D.SetFlag(v, "flag", TRUE);
+  D.SetList(v, "rows");
+  check("{{'{{'}}{{#if rows?}}\r\n  {{#each rows?}}    {{else}}\t{{#if a?}}\r\n\t{{! c {{x}}{ \t{{else}}\r\n{{long-name_1?}}t  {{#if flag?}}\n  {{/if}}  {{#each rows?}}\r\n{{b? }}{{ b}}  {{/each}}\r\n\t{{/if}}\r\n  {{/each}}\n{{else}}\r\n{{/if}}\r\n{{ a? }}{.  ", TRUE, v,
+    "{{{.  ")
+END Case68;
+
+PROCEDURE Case69;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "b", "");
+  D.Set(v, "long-name_1", "&amp;");
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r0, "long-name_1", "\n");
+  D.SetFlag(r0, "flag", TRUE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "a", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r1, "b", "\n");
+  D.Set(r1, "long-name_1", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Add(r0, "rows", r1);
+  D.Reset(r1);
+  D.Set(r1, "a", "{{a}}");
+  D.Set(r1, "b", "A&B");
+  D.Set(r1, "long-name_1", "<i>\"'");
+  D.SetFlag(r1, "flag", TRUE);
+  D.SetList(r1, "rows");
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  D.Reset(r0);
+  D.Set(r0, "b", "A&B");
+  D.Set(r0, "long-name_1", "<i>\"'");
+  D.SetFlag(r0, "flag", FALSE);
+  D.SetList(r0, "rows");
+  D.Add(v, "rows", r0);
+  check("{{ long-name_1? }}t\t{{#each rows}}\t{{else}}\t{{/each}}", TRUE, v,
+    "&amp;amp;t\t\t\t")
+END Case69;
+
+PROCEDURE Case70;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "&amp;");
+  D.SetFlag(v, "flag", TRUE);
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "x");
+  D.Set(r0, "b", "{{a}}");
+  D.Set(r0, "long-name_1", "x");
+  D.SetFlag(r0, "flag", TRUE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "a", "");
+  D.Set(r1, "b", "");
+  D.Set(r1, "long-name_1", "A&B");
+  D.SetFlag(r1, "flag", TRUE);
+  D.SetList(r1, "rows");
+  D.Add(r0, "rows", r1);
+  D.Reset(r1);
+  D.Set(r1, "a", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r1, "b", "\u{e9}\u{20ac}\u{1d11e}");
+  D.SetFlag(r1, "flag", FALSE);
+  D.SetList(r1, "rows");
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  D.Reset(r0);
+  D.Set(r0, "b", "");
+  D.SetFlag(r0, "flag", FALSE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "a", "\n");
+  D.Set(r1, "b", "\n");
+  D.Set(r1, "long-name_1", "&amp;");
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "a", "A&B");
+  D.Set(r2, "b", "{{a}}");
+  D.SetFlag(r2, "flag", TRUE);
+  D.Add(r1, "rows", r2);
+  D.Reset(r2);
+  D.Set(r2, "a", "\n");
+  D.Set(r2, "b", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r2, "long-name_1", "\u{e9}\u{20ac}\u{1d11e}");
+  D.SetFlag(r2, "flag", TRUE);
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  check("  {{! c #if}}  {{#if rows?}}  {{#each rows}}\n  {{/each}}\n{{#each rows}}  {{! c {{x}}\r\n{{else}}\t{{#each rows}} \n  {{#each rows?}}{{'{{'}}  {{/each}}\t{{/each}} \n{{long-name_1 }}{{#each rows?}}\n{{/each}}\n{{/each}}{ \n{   {{else}}\u{e9}   {{/if}}{{ b?}}\u{e9} ", TRUE, v,
+    "      \n\n  \r\n  \r\n{ \n{   \u{e9} ")
+END Case70;
+
+PROCEDURE Case71;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "&amp;");
+  D.Set(v, "b", "\n");
+  D.Set(v, "long-name_1", "{{a}}");
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "A&B");
+  D.Set(r0, "b", "<i>\"'");
+  D.Set(r0, "long-name_1", "\n");
+  D.SetList(r0, "rows");
+  D.Add(v, "rows", r0);
+  D.Reset(r0);
+  D.Set(r0, "a", "<i>\"'");
+  D.Set(r0, "b", "&amp;");
+  D.SetFlag(r0, "flag", FALSE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "b", "{{a}}");
+  D.Set(r1, "long-name_1", "{{a}}");
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "a", "<i>\"'");
+  D.Set(r2, "long-name_1", "\u{e9}\u{20ac}\u{1d11e}");
+  D.SetFlag(r2, "flag", TRUE);
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  check("{{ a?}}\t{{#if rows?}} \nt\u{1d11e}{{b?}}{{ long-name_1? }}{{ a?}}\t{{/if}} \n\t{{#if a?}}t\t{{/if}}{ ", TRUE, v,
+    "&amp;amp;\t \nt\u{1d11e}\n{{a}}&amp;amp;\t \n\tt\t{ ")
+END Case71;
+
+PROCEDURE Case72;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "\n");
+  D.Set(v, "b", "x");
+  D.Set(v, "long-name_1", "\n");
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "{{a}}");
+  D.Set(r0, "long-name_1", "A&B");
+  D.SetFlag(r0, "flag", FALSE);
+  D.SetList(r0, "rows");
+  D.Add(v, "rows", r0);
+  check("  {{#if a?}} \n\u{1d11e} x\n\u{1d11e}}} {{'{{'}}  {{else}} \n  {{#each rows?}} \n  {{/each}} \n{{ b? }}\u{e9} {{b?}}  {{/if}} \n{{#if flag?}}\r\n\t{{#each rows}}}} {{#if rows?}}{{ b?}}{{! c }} \n}} \u{e9} {{else}}{{/if}}\t{{else}}{{ b }}{{ b? }}}} {{b}}\t{{/each}}{{else}}\r\n{{/if}}\r\n\t{{! c }}\n x\n{{! c \n}}", TRUE, v,
+    "\u{1d11e} x\n\u{1d11e}}} {{   \n\r\n x\n")
+END Case72;
+
+PROCEDURE Case73;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "A&B");
+  D.Set(v, "b", "&amp;");
+  D.Set(v, "long-name_1", "\n");
+  D.SetFlag(v, "flag", FALSE);
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "x");
+  D.Set(r0, "b", "<i>\"'");
+  D.SetFlag(r0, "flag", TRUE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "b", "&amp;");
+  D.Set(r1, "long-name_1", "");
+  D.SetList(r1, "rows");
+  D.Add(r0, "rows", r1);
+  D.Reset(r1);
+  D.Set(r1, "a", "{{a}}");
+  D.Set(r1, "b", "\u{e9}\u{20ac}\u{1d11e}");
+  D.SetFlag(r1, "flag", FALSE);
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  check("{{a? }}{{#if flag?}}\t{{#if flag?}}\t{{#if a?}}\n{.{{#if rows?}}\n\t{{! c }}{{b }}{{/if}}\n\t{{/if}}\n\t{{#if a?}}\r\n{{#if rows?}}\u{1d11e}\u{1d11e}{{else}}  {{/if}}\t{{/if}}\r\n\u{1d11e}\t{{/if}} x\n{{/if}}", TRUE, v,
+    "A&amp;B")
+END Case73;
+
+PROCEDURE Case74;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "A&B");
+  D.Set(v, "b", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(v, "long-name_1", "\n");
+  D.SetFlag(v, "flag", FALSE);
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "{{a}}");
+  D.Set(r0, "b", "{{a}}");
+  D.Set(r0, "long-name_1", "<i>\"'");
+  D.SetFlag(r0, "flag", FALSE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "a", "<i>\"'");
+  D.Set(r1, "b", "A&B");
+  D.Set(r1, "long-name_1", "");
+  D.SetFlag(r1, "flag", TRUE);
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "a", "&amp;");
+  D.Set(r2, "long-name_1", "<i>\"'");
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Reset(r1);
+  D.Set(r1, "a", "<i>\"'");
+  D.Set(r1, "b", "\u{e9}\u{20ac}\u{1d11e}");
+  D.SetFlag(r1, "flag", FALSE);
+  D.SetList(r1, "rows");
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  check("\u{e9} \t{{#if rows?}}\t{{/if}}t{{'{{'}}\t{{#if flag?}}{{long-name_1? }}  {{#if a?}}\r\n\t{{#each rows}}\r\n\t{{/each}}\r\n  {{/if}}\r\n{{#if flag?}}\r\n\n{{b }}\u{e9} t{{ b?}}{{/if}}\r\n\t{{else}}\t{{#if rows?}}  {{#each rows}}{{a?}}  {{/each}}\u{e9} \u{e9} \t{{/if}}{{a}}\n\t{{/if}}", FALSE, v,
+    "\u{e9} \t\tt{{\t\t  {{a}}  \u{e9} \u{e9} \tA&B\n")
+END Case74;
+
+PROCEDURE Case75;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "");
+  D.Set(v, "b", "&amp;");
+  D.Set(v, "long-name_1", "\u{e9}\u{20ac}\u{1d11e}");
+  D.SetFlag(v, "flag", TRUE);
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "");
+  D.Set(r0, "b", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r0, "long-name_1", "{{a}}");
+  D.SetFlag(r0, "flag", FALSE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "a", "A&B");
+  D.Set(r1, "b", "<i>\"'");
+  D.Set(r1, "long-name_1", "{{a}}");
+  D.SetFlag(r1, "flag", FALSE);
+  D.SetList(r1, "rows");
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  D.Reset(r0);
+  D.Set(r0, "a", "x");
+  D.Set(r0, "b", "<i>\"'");
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "a", "\n");
+  D.Set(r1, "b", "A&B");
+  D.Set(r1, "long-name_1", "&amp;");
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "b", "\n");
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  check("\u{e9}   {{#each rows}}\t{{! c {{x}}\n\nt{{ ../a? }} x\n  {{else}}  {{/each}}", TRUE, v,
+    "\u{e9}   \t\n\nt x\n  \t\n\nt x\n  ")
+END Case75;
+
+PROCEDURE Case76;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "b", "{{a}}");
+  D.Set(v, "long-name_1", "<i>\"'");
+  D.SetFlag(v, "flag", TRUE);
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r0, "b", "\n");
+  D.Set(r0, "long-name_1", "<i>\"'");
+  D.SetList(r0, "rows");
+  D.Add(v, "rows", r0);
+  D.Reset(r0);
+  D.SetFlag(r0, "flag", FALSE);
+  D.SetList(r0, "rows");
+  D.Add(v, "rows", r0);
+  check("{{a? }}{{'{{'}}  {{#if rows?}}  {{else}}  {{/if}}{{a? }}", FALSE, v,
+    "{{    ")
+END Case76;
+
+PROCEDURE Case77;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "A&B");
+  D.Set(v, "b", "A&B");
+  D.Set(v, "long-name_1", "A&B");
+  D.SetFlag(v, "flag", FALSE);
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "\u{e9}\u{20ac}\u{1d11e}");
+  D.Set(r0, "b", "<i>\"'");
+  D.Set(r0, "long-name_1", "<i>\"'");
+  D.SetFlag(r0, "flag", TRUE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "a", "x");
+  D.Set(r1, "b", "A&B");
+  D.Set(r1, "long-name_1", "x");
+  D.SetFlag(r1, "flag", TRUE);
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "a", "&amp;");
+  D.Set(r2, "b", "x");
+  D.SetFlag(r2, "flag", TRUE);
+  D.Add(r1, "rows", r2);
+  D.Reset(r2);
+  D.Set(r2, "a", "<i>\"'");
+  D.Set(r2, "b", "x");
+  D.Set(r2, "long-name_1", "\u{e9}\u{20ac}\u{1d11e}");
+  D.SetFlag(r2, "flag", FALSE);
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Reset(r1);
+  D.Set(r1, "a", "&amp;");
+  D.Set(r1, "b", "{{a}}");
+  D.Set(r1, "long-name_1", "A&B");
+  D.SetFlag(r1, "flag", FALSE);
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "a", "&amp;");
+  D.Set(r2, "b", "&amp;");
+  D.Set(r2, "long-name_1", "<i>\"'");
+  D.Add(r1, "rows", r2);
+  D.Reset(r2);
+  D.Set(r2, "a", "&amp;");
+  D.Set(r2, "b", "x");
+  D.SetFlag(r2, "flag", TRUE);
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  D.Reset(r0);
+  D.Set(r0, "b", "&amp;");
+  D.Set(r0, "long-name_1", "{{a}}");
+  D.SetFlag(r0, "flag", TRUE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "a", "");
+  D.Set(r1, "b", "\n");
+  D.Set(r1, "long-name_1", "<i>\"'");
+  D.SetFlag(r1, "flag", FALSE);
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "a", "");
+  D.Set(r2, "b", "x");
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Reset(r1);
+  D.Set(r1, "b", "\n");
+  D.Set(r1, "long-name_1", "{{a}}");
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "a", "<i>\"'");
+  D.Set(r2, "b", "\n");
+  D.Set(r2, "long-name_1", "x");
+  D.SetFlag(r2, "flag", TRUE);
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  check("{{'{{'}}\t{{! c {{x}}\n{ {{a }}\t{{#each rows?}} \n\t{{/each}} \n", TRUE, v,
+    "{{\t\n{ A&amp;B\t \n \n")
+END Case77;
+
+PROCEDURE Case78;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "b", "\n");
+  D.Set(v, "long-name_1", "{{a}}");
+  D.SetFlag(v, "flag", FALSE);
+  D.SetList(v, "rows");
+  D.Reset(r0);
+  D.Set(r0, "a", "<i>\"'");
+  D.Set(r0, "b", "x");
+  D.Set(r0, "long-name_1", "");
+  D.SetFlag(r0, "flag", TRUE);
+  D.SetList(r0, "rows");
+  D.Add(v, "rows", r0);
+  D.Reset(r0);
+  D.Set(r0, "a", "{{a}}");
+  D.Set(r0, "b", "");
+  D.Set(r0, "long-name_1", "x");
+  D.SetFlag(r0, "flag", FALSE);
+  D.SetList(r0, "rows");
+  D.Reset(r1);
+  D.Set(r1, "a", "");
+  D.Set(r1, "b", "&amp;");
+  D.Set(r1, "long-name_1", "");
+  D.SetFlag(r1, "flag", TRUE);
+  D.SetList(r1, "rows");
+  D.Add(r0, "rows", r1);
+  D.Reset(r1);
+  D.Set(r1, "b", "{{a}}");
+  D.SetFlag(r1, "flag", TRUE);
+  D.SetList(r1, "rows");
+  D.Reset(r2);
+  D.Set(r2, "a", "\n");
+  D.Set(r2, "b", "A&B");
+  D.Set(r2, "long-name_1", "");
+  D.SetFlag(r2, "flag", FALSE);
+  D.Add(r1, "rows", r2);
+  D.Add(r0, "rows", r1);
+  D.Add(v, "rows", r0);
+  check("  {{#if a?}} \n{{a}}{{'{{'}}  {{/if}} \n{ {{#each rows?}}{{else}}{{/each}}{.", FALSE, v,
+    " \n{ {.")
+END Case78;
+
+PROCEDURE Case79;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "a", "");
+  D.Set(v, "b", "A&B");
+  D.Set(v, "long-name_1", "{{a}}");
+  D.SetFlag(v, "flag", TRUE);
+  D.SetList(v, "rows");
+  check("\t{{#each rows?}}\u{1d11e}{{b?}}\t{{/each}}{{'{{'}}", FALSE, v,
+    "\t{{")
+END Case79;
+
+PROCEDURE Case80;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", ";");
+  D.Set(v, "v2", "javascript:alert(1)");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("<mi\u{c}{{#if f1}}http-equiv{{else}}class='</{{#each r1}}{{../v2}}{{/each}}'{{/if}} data-x='' ></mi>", TRUE, v,
+    "<mi\u{c}class='</javascript:alert(1)' data-x='' ></mi>")
+END Case80;
+
+PROCEDURE Case81;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "java");
+  D.Set(v, "v2", "/rel?x=<y>");
+  D.Set(v, "v3", "-->");
+  D.Set(v, "v4", "'");
+  D.Set(v, "v5", "'");
+  D.Set(v, "v6", "data:text/html,x");
+  D.Set(v, "v7", "&lt;b&gt;");
+  D.Set(v, "v8", "\"><script>alert(1)</script>");
+  D.Set(v, "v9", "l:5");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  check("<annotation-xml {{#if f2}}value=\"x<!--\u{b}\"{{else}}background = \"\"{{/if}}/encoding=java--!>&#58rel=\n\"?&amp;\">{{v9}}</annotation-xml>", TRUE, v,
+    "<annotation-xml value=\"x<!--\u{b}\"/encoding=java--!>&#58rel=\n\"?&amp;\">l:5</annotation-xml>")
+END Case81;
+
+PROCEDURE Case82;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", ">");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("{{v1}}", TRUE, v,
+    "&gt;")
+END Case82;
+
+PROCEDURE Case83;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "</textarea><b>");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("{{v1}}", TRUE, v,
+    "&lt;/textarea&gt;&lt;b&gt;")
+END Case83;
+
+PROCEDURE Case84;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "JaVa\tScRiPt:alert(1)");
+  D.Set(v, "v2", "x");
+  D.Set(v, "v3", "a&b=c#?d");
+  D.Set(v, "v4", "100% \u{e9}+/\n%2F");
+  D.Set(v, "v5", "--!><b>");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  check("<base\nid = 'a{{v2}}{{#each r1}}?a={{../v3}}{{/each}}'>&#x003F</base>", TRUE, v,
+    "<base\nid = 'ax?a=a&amp;b=c#?d?a=a&amp;b=c#?d'>&#x003F</base>")
+END Case84;
+
+PROCEDURE Case85;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "JaVa\tScRiPt:alert(1)");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("!", TRUE, v,
+    "!")
+END Case85;
+
+PROCEDURE Case86;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "&");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("<path>{{v1}}</path>", TRUE, v,
+    "<path>&amp;</path>")
+END Case86;
+
+PROCEDURE Case87;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "<![CDATA[");
+  D.Set(v, "v2", "java");
+  D.Set(v, "v3", "\u{e9}\u{1d11e}");
+  D.Set(v, "v4", "</noscript><b>");
+  D.Set(v, "v5", "</style><b>");
+  D.Set(v, "v6", "=");
+  D.Set(v, "v7", "x");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  check("<div\n{{#if f1}}data-on-click='<script'{{else}}alt{{/if}}>\"<td><path>--!>{{v4}}{{v5}}</path>javascript:{{v7}}</td>", TRUE, v,
+    "<div\ndata-on-click='<script'>\"<td><path>--!>&lt;/noscript&gt;&lt;b&gt;&lt;/style&gt;&lt;b&gt;</path>javascript:x</td>")
+END Case87;
+
+PROCEDURE Case88;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "\u{a0}javascript:x");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("{{v1}}", TRUE, v,
+    "\u{a0}javascript:x")
+END Case88;
+
+PROCEDURE Case89;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "JaVa\tScRiPt:alert(1)");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("{{v1}}", TRUE, v,
+    "JaVa\tScRiPt:alert(1)")
+END Case89;
+
+PROCEDURE Case90;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "\u{a0}javascript:x");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  check("\"", TRUE, v,
+    "\"")
+END Case90;
+
+PROCEDURE Case91;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "\\");
+  D.Set(v, "v2", "&lt;b&gt;");
+  D.Set(v, "v3", "</noscript><b>");
+  D.Set(v, "v4", "&quot;");
+  D.Set(v, "v5", "\" onclick=\"alert(1)");
+  D.Set(v, "v6", "javascript:alert(1)");
+  D.Set(v, "v7", "http://h/?a=1&b=\"2\"");
+  D.Set(v, "v8", "\u{e9}\u{1d11e}");
+  D.Set(v, "v9", "\u{1} javascript:x");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("{{v1}}<base\naction=\"<!-->\"\u{c}aria-label = \"{{v3}}&#63;{{v4}}{{#each r1}}?a={{../v5}}{{/each}}\" encoding>{{v7}}<xmp action=\"&#58te\" ></xmp></base>", TRUE, v,
+    "\\<base\naction=\"<!-->\"\u{c}aria-label = \"&lt;/noscript&gt;&lt;b&gt;&#63;&amp;quot;?a=&quot; onclick=&quot;alert(1)\" encoding>http://h/?a=1&amp;b=&quot;2&quot;<xmp action=\"&#58te\" ></xmp></base>")
+END Case91;
+
+PROCEDURE Case92;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "//h");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("&quest;", TRUE, v,
+    "&quest;")
+END Case92;
+
+PROCEDURE Case93;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", ":alert(1)");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("{{v1}}", TRUE, v,
+    ":alert(1)")
+END Case93;
+
+PROCEDURE Case94;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "100% \u{e9}+/\n%2F");
+  D.Set(v, "v2", ">");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.SetList(v, "r1");
+  D.SetList(v, "r2");
+  check("\u{c}--", TRUE, v,
+    "\u{c}--")
+END Case94;
+
+PROCEDURE Case95;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "</noscript><b>");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check(":", TRUE, v,
+    ":")
+END Case95;
+
+PROCEDURE Case96;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "JaVa\tScRiPt:alert(1)");
+  D.Set(v, "v2", "</textarea><b>");
+  D.Set(v, "v3", "&");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("<option\nname=''><img>{{v1}}http:</img>&colon;</option >", TRUE, v,
+    "<option\nname=''><img>JaVa\tScRiPt:alert(1)http:</img>&colon;</option >")
+END Case96;
+
+PROCEDURE Case97;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "</textarea><b>");
+  D.Set(v, "v2", "http://h/?a=1&b=\"2\"");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  check("<link/data-on-click=\"{{#if f1}}\u{a0}{{else}}</script{{/if}}\" href=\"\"></link>", TRUE, v,
+    "<link/data-on-click=\"\u{a0}\" href=\"\"></link>")
+END Case97;
+
+PROCEDURE Case98;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "-->");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  check("{{v1}}", TRUE, v,
+    "--&gt;")
+END Case98;
+
+PROCEDURE Case99;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "=");
+  D.Set(v, "v2", "{{a}}");
+  D.Set(v, "v3", "' onclick='alert(1)");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  check("{{#each r1}}<foreignObject srcset=\n'><!--->data:'/></foreignObject>{{/each}}", TRUE, v,
+    "<foreignObject srcset=\n'><!--->data:'/></foreignObject><foreignObject srcset=\n'><!--->data:'/></foreignObject>")
+END Case99;
+
+PROCEDURE Case100;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "`onload=x`");
+  D.Set(v, "v2", "/");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("{{v1}}\t", TRUE, v,
+    "`onload=x`\t")
+END Case100;
+
+PROCEDURE Case101;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "JaVa\tScRiPt:alert(1)");
+  D.Set(v, "v2", "--!><b>");
+  D.Set(v, "v3", "&quot;");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("{{v1}}-{{v3}}", TRUE, v,
+    "JaVa\tScRiPt:alert(1)-&amp;quot;")
+END Case101;
+
+PROCEDURE Case102;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "</noscript><b>");
+  D.Set(v, "v2", "script:alert(1)");
+  D.Set(v, "v3", "#");
+  D.Set(v, "v4", "\u{b}");
+  D.Set(v, "v5", "`onload=x`");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("<path\u{c}data-x=\"<{{#if f2}}\u{c}{{else}}{{v3}}{{/if}}\" {{#if f1}}poster = '{{v4}}'{{/if}}>&num;</path>", TRUE, v,
+    "<path\u{c}data-x=\"<#\" >&num;</path>")
+END Case102;
+
+PROCEDURE Case103;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "java");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("{{v1}}", TRUE, v,
+    "java")
+END Case103;
+
+PROCEDURE Case104;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "\u{e9}\u{1d11e}");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("{{#each r1}}javascript:{{/each}}", TRUE, v,
+    "javascript:")
+END Case104;
+
+PROCEDURE Case105;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "{{a}}");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("{{v1}}", TRUE, v,
+    "{{a}}")
+END Case105;
+
+PROCEDURE Case106;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "=");
+  D.Set(v, "v2", "]]><b>");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  check("{{v1}}{{v2}}", TRUE, v,
+    "=]]&gt;&lt;b&gt;")
+END Case106;
+
+PROCEDURE Case107;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "a&b=c#?d");
+  D.Set(v, "v2", "javascript:alert(1)");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("<input/href=\"#{{v2}}\"background></input>", TRUE, v,
+    "<input/href=\"#javascript%3Aalert%281%29\"background></input>")
+END Case107;
+
+PROCEDURE Case108;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "{{a}}");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("{{v1}}", TRUE, v,
+    "{{a}}")
+END Case108;
+
+PROCEDURE Case109;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "<");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.SetList(v, "r1");
+  D.SetList(v, "r2");
+  check("--", TRUE, v,
+    "--")
+END Case109;
+
+PROCEDURE Case110;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "</textarea><b>");
+  D.Set(v, "v2", "\"><script>alert(1)</script>");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("<object>{{v1}}]]></object>", TRUE, v,
+    "<object>&lt;/textarea&gt;&lt;b&gt;]]></object>")
+END Case110;
+
+PROCEDURE Case111;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "javascript:alert(1)");
+  D.Set(v, "v2", "l:5");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("<td aria-label=\"{{#each r1}}{{../v1}}{{/each}}\"></td>", TRUE, v,
+    "<td aria-label=\"\"></td>")
+END Case111;
+
+PROCEDURE Case112;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "tel:5");
+  D.Set(v, "v2", "'><img src=x onerror=alert(1)>");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  check("{{v1}}{{v2}}", TRUE, v,
+    "tel:5&#x27;&gt;&lt;img src=x onerror=alert(1)&gt;")
+END Case112;
+
+PROCEDURE Case113;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "100% \u{e9}+/\n%2F");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  check("<select formaction=\n'{{v1}}'></select>", TRUE, v,
+    "<select formaction=\n'100% \u{e9}+/\n%2F'></select>")
+END Case113;
+
+PROCEDURE Case114;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "'><img src=x onerror=alert(1)>");
+  D.Set(v, "v2", "</noscript><b>");
+  D.Set(v, "v3", "{{a}}");
+  D.Set(v, "v4", "\" onclick=\"alert(1)");
+  D.Set(v, "v5", "-->");
+  D.Set(v, "v6", "-->");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  check("<template\naction=\"{{#if f0}}{{v1}}{{else}}]]>{{/if}}\u{b}{{#if f0}}-{{else}}{{v5}}{{/if}}\"/>]]></template>", TRUE, v,
+    "<template\naction=\"]]>\u{b}--&gt;\"/>]]></template>")
+END Case114;
+
+PROCEDURE Case115;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "//h");
+  D.Set(v, "v2", "</noscript><b>");
+  D.Set(v, "v3", ">");
+  D.Set(v, "v4", "</svg><b>");
+  D.Set(v, "v5", ";");
+  D.Set(v, "v6", "]]><b>");
+  D.Set(v, "v7", "/");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("<tablearia-label='>{{v2}}' >{{v3}}{{v4}}<g/>{{v5}}</</g></table>", TRUE, v,
+    "<tablearia-label='>&lt;/noscript&gt;&lt;b&gt;' >&gt;&lt;/svg&gt;&lt;b&gt;<g/>;</</g></table>")
+END Case115;
+
+PROCEDURE Case116;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "//h");
+  D.Set(v, "v2", "<");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.SetList(v, "r1");
+  D.SetList(v, "r2");
+  check("{{v1}}{{#each r0}}{{../v2}}{{/each}}", TRUE, v,
+    "//h")
+END Case116;
+
+PROCEDURE Case117;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "javascript:alert(1)");
+  D.Set(v, "v2", ">");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.SetList(v, "r1");
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("<div class=\"{{#if f0}}<script{{else}}<!--->{{/if}}\" ></div>", TRUE, v,
+    "<div class=\"<script\" ></div>")
+END Case117;
+
+PROCEDURE Case118;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "]]><b>");
+  D.Set(v, "v2", ";");
+  D.Set(v, "v3", "\u{e9}\u{1d11e}");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("<b value=\n\"{{v1}}\">&quest;{{v3}}</b>", TRUE, v,
+    "<b value=\n\"]]&gt;&lt;b&gt;\">&quest;\u{e9}\u{1d11e}</b>")
+END Case118;
+
+PROCEDURE Case119;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "\u{b}");
+  D.Set(v, "v2", ";");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("<table>&quest;{{v2}}</table>", TRUE, v,
+    "<table>&quest;;</table>")
+END Case119;
+
+PROCEDURE Case120;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "http://h/?a=1&b=\"2\"");
+  D.Set(v, "v2", "script:alert(1)");
+  D.Set(v, "v3", "#");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.SetList(v, "r2");
+  check("{{v1}}{{v2}}{{v3}}", TRUE, v,
+    "http://h/?a=1&amp;b=&quot;2&quot;script:alert(1)#")
+END Case120;
+
+PROCEDURE Case121;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "=");
+  D.Set(v, "v2", "tel");
+  D.Set(v, "v3", "vbscript:x");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("<PATH>=--></PATH>", TRUE, v,
+    "<PATH>=--></PATH>")
+END Case121;
+
+PROCEDURE Case122;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "&#106;avascript:x");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("http:", TRUE, v,
+    "http:")
+END Case122;
+
+PROCEDURE Case123;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "tel:5");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("?q=", TRUE, v,
+    "?q=")
+END Case123;
+
+PROCEDURE Case124;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "JaVa\tScRiPt:alert(1)");
+  D.Set(v, "v2", "data:text/html,x");
+  D.Set(v, "v3", "tel:5");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.SetList(v, "r2");
+  check("<optionbackground=\"&num;\" formaction=\n\"\"\u{c}class=\"</style>{{v3}}\"></option>", TRUE, v,
+    "<optionbackground=\"&num;\" formaction=\n\"\"\u{c}class=\"</style>tel:5\"></option>")
+END Case124;
+
+PROCEDURE Case125;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "'><img src=x onerror=alert(1)>");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("{{v1}}", TRUE, v,
+    "&#x27;&gt;&lt;img src=x onerror=alert(1)&gt;")
+END Case125;
+
+PROCEDURE Case126;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "\"");
+  D.Set(v, "v2", "</textarea><b>");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  check("<path @click\u{c}id/>`</path>&#58", TRUE, v,
+    "<path @click\u{c}id/>`</path>&#58")
+END Case126;
+
+PROCEDURE Case127;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "\" onclick=\"alert(1)");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("{{v1}}", TRUE, v,
+    "&quot; onclick=&quot;alert(1)")
+END Case127;
+
+PROCEDURE Case128;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "\"><script>alert(1)</script>");
+  D.Set(v, "v2", "-->");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.SetList(v, "r1");
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("{{v1}}{{v2}}", TRUE, v,
+    "&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;--&gt;")
+END Case128;
+
+PROCEDURE Case129;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "--!><b>");
+  D.Set(v, "v2", "java");
+  D.Set(v, "v3", "script:alert(1)");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("{{v1}}{{v2}}{{v3}}", TRUE, v,
+    "--!&gt;&lt;b&gt;javascript:alert(1)")
+END Case129;
+
+PROCEDURE Case130;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "<");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("{{v1}}", TRUE, v,
+    "&lt;")
+END Case130;
+
+PROCEDURE Case131;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "{{a}}");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.SetList(v, "r2");
+  check("#<img/alt=\"\"></img>", TRUE, v,
+    "#<img/alt=\"\"></img>")
+END Case131;
+
+PROCEDURE Case132;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "\"");
+  D.Set(v, "v2", "</style><b>");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.SetList(v, "r1");
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("<img>http:{{v2}}</img>", TRUE, v,
+    "<img>http:&lt;/style&gt;&lt;b&gt;</img>")
+END Case132;
+
+PROCEDURE Case133;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "\\");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.SetList(v, "r1");
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("<MTEXT/></MTEXT>", TRUE, v,
+    "<MTEXT/></MTEXT>")
+END Case133;
+
+PROCEDURE Case134;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "&#106;avascript:x");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("{{v1}}", TRUE, v,
+    "&amp;#106;avascript:x")
+END Case134;
+
+PROCEDURE Case135;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "tel:5");
+  D.Set(v, "v2", "&lt;b&gt;");
+  D.Set(v, "v3", "/rel?x=<y>");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  check("java{{v2}}{{v3}}", TRUE, v,
+    "java&amp;lt;b&amp;gt;/rel?x=&lt;y&gt;")
+END Case135;
+
+PROCEDURE Case136;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "<!--");
+  D.Set(v, "v2", "\"><script>alert(1)</script>");
+  D.Set(v, "v3", "{{a}}");
+  D.Set(v, "v4", "javascript:alert(1)");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  check("<base {{#if f0}}background='/>'{{else}}x-on:y='/?b?a='{{/if}}></base>", TRUE, v,
+    "<base x-on:y='/?b?a='></base>")
+END Case136;
+
+PROCEDURE Case137;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "&");
+  D.Set(v, "v2", "{{a}}");
+  D.Set(v, "v3", "java");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.SetList(v, "r2");
+  check("{{v1}}{{v2}}{{#if f0}}text {{/if}}", TRUE, v,
+    "&amp;{{a}}text ")
+END Case137;
+
+PROCEDURE Case138;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", ":alert(1)");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  check("<table\u{c}name value=\"\">{{v1}}</table>", TRUE, v,
+    "<table\u{c}name value=\"\">:alert(1)</table>")
+END Case138;
+
+PROCEDURE Case139;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "</textarea><b>");
+  D.Set(v, "v2", "&quot;");
+  D.Set(v, "v3", "</textarea><b>");
+  D.Set(v, "v4", "</script><b>");
+  D.Set(v, "v5", "script:alert(1)");
+  D.Set(v, "v6", "x");
+  D.Set(v, "v7", "'><img src=x onerror=alert(1)>");
+  D.Set(v, "v8", "//h");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  check("{{#each r2}}<p><annotation-xml\nname='/{{../v2}}b?{{../v3}}?b'>&amp;{{../v5}}{{../v6}}</annotation-xml></p >{{/each}}{{v7}}{{v8}}", TRUE, v,
+    "&#x27;&gt;&lt;img src=x onerror=alert(1)&gt;//h")
+END Case139;
+
+PROCEDURE Case140;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "&lt;b&gt;");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("{{v1}}", TRUE, v,
+    "&amp;lt;b&amp;gt;")
+END Case140;
+
+PROCEDURE Case141;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "\u{1} javascript:x");
+  D.Set(v, "v2", "&#106;avascript:x");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.SetList(v, "r2");
+  check("&amp;{{v2}}", TRUE, v,
+    "&amp;&amp;#106;avascript:x")
+END Case141;
+
+PROCEDURE Case142;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "vbscript:x");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("&#58", TRUE, v,
+    "&#58")
+END Case142;
+
+PROCEDURE Case143;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "\" onclick=\"alert(1)");
+  D.Set(v, "v2", "&lt;b&gt;");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("<img name=\n'{{v1}}&#58;{{v2}}'><noscript></noscript></img>", TRUE, v,
+    "<img name=\n'&quot; onclick=&quot;alert(1)&#58;&amp;lt;b&amp;gt;'><noscript></noscript></img>")
+END Case143;
+
+PROCEDURE Case144;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "\u{1} javascript:x");
+  D.Set(v, "v2", "\u{b}");
+  D.Set(v, "v3", "\u{e9}\u{1d11e}");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  check("{{v1}}{{v2}}{{v3}}", TRUE, v,
+    "\u{1} javascript:x\u{b}\u{e9}\u{1d11e}")
+END Case144;
+
+PROCEDURE Case145;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "</title><script>x</script>");
+  D.Set(v, "v2", "-->");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("{{#each r1}}#{{/each}} ", TRUE, v,
+    "## ")
+END Case145;
+
+PROCEDURE Case146;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "' onclick='alert(1)");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("{{v1}}", TRUE, v,
+    "&#x27; onclick=&#x27;alert(1)")
+END Case146;
+
+PROCEDURE Case147;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "<");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("{{v1}}", TRUE, v,
+    "&lt;")
+END Case147;
+
+PROCEDURE Case148;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "\u{a0}javascript:x");
+  D.Set(v, "v2", "javascript:alert(1)");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.SetList(v, "r1");
+  D.SetList(v, "r2");
+  check("<select poster='{{v1}}'><p>{{v2}}<base/title=\n\"\"class></base></select>", TRUE, v,
+    "<select poster='\u{a0}javascript:x'><p>javascript:alert(1)<base/title=\n\"\"class></base></select>")
+END Case148;
+
+PROCEDURE Case149;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", ":alert(1)");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.SetList(v, "r1");
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("<input>canonical</input>", TRUE, v,
+    "<input>canonical</input>")
+END Case149;
+
+PROCEDURE Case150;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "\"");
+  D.Set(v, "v2", "x");
+  D.Set(v, "v3", "`onload=x`");
+  D.Set(v, "v4", "script:alert(1)");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  check("<math/class = \"a{{#each r1}}?a={{../v1}}{{/each}}\" formaction=\n\"{{v3}}\">{{#each r1}}//{{/each}}</math>", TRUE, v,
+    "<math/class = \"a?a=&quot;\" formaction=\n\"`onload=x`\">//</math>")
+END Case150;
+
+PROCEDURE Case151;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "{{a}}");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("<style>&#106;</style>", TRUE, v,
+    "<style>&#106;</style>")
+END Case151;
+
+PROCEDURE Case152;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "</svg><b>");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  check("{{v1}}", TRUE, v,
+    "&lt;/svg&gt;&lt;b&gt;")
+END Case152;
+
+PROCEDURE Case153;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", ">");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("{{v1}}", TRUE, v,
+    "&gt;")
+END Case153;
+
+PROCEDURE Case154;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "/");
+  D.Set(v, "v2", "=");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("{{#if f0}}'{{/if}}{{v2}}", TRUE, v,
+    "=")
+END Case154;
+
+PROCEDURE Case155;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "=");
+  D.Set(v, "v2", "script:alert(1)");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("{{v1}}{{v2}}", TRUE, v,
+    "=script:alert(1)")
+END Case155;
+
+PROCEDURE Case156;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "100% \u{e9}+/\n%2F");
+  D.Set(v, "v2", "&#106;avascript:x");
+  D.Set(v, "v3", "script:alert(1)");
+  D.Set(v, "v4", "\u{b}");
+  D.Set(v, "v5", "100% \u{e9}+/\n%2F");
+  D.Set(v, "v6", "&lt;b&gt;");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("<desc name=\"{{v1}}\"/>//{{#if f1}}/>{{else}}{{v4}}{{/if}}{{v5}}</desc>", TRUE, v,
+    "<desc name=\"100% \u{e9}+/\n%2F\"/>//\u{b}100% \u{e9}+/\n%2F</desc>")
+END Case156;
+
+PROCEDURE Case157;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "]]><b>");
+  D.Set(v, "v2", "</script><b>");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("{{v1}}{{#each r1}}\u{b}{{/each}}", TRUE, v,
+    "]]&gt;&lt;b&gt;\u{b}")
+END Case157;
+
+PROCEDURE Case158;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "&#106;avascript:x");
+  D.Set(v, "v2", "mailto:a@b");
+  D.Set(v, "v3", "<![CDATA[");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("{{v1}}{{v2}}{{v3}}", TRUE, v,
+    "&amp;#106;avascript:xmailto:a@b&lt;![CDATA[")
+END Case158;
+
+PROCEDURE Case159;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "-->");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("{{#if f0}}<button ></button>{{/if}}{{v1}}", TRUE, v,
+    "<button ></button>--&gt;")
+END Case159;
+
+PROCEDURE Case160;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "'><img src=x onerror=alert(1)>");
+  D.Set(v, "v2", "</script><b>");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("<foreignObject alt=\n\"\">{{v1}}</foreignObject>", TRUE, v,
+    "<foreignObject alt=\n\"\">&#x27;&gt;&lt;img src=x onerror=alert(1)&gt;</foreignObject>")
+END Case160;
+
+PROCEDURE Case161;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "' onclick='alert(1)");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.SetList(v, "r2");
+  check("{{v1}}", TRUE, v,
+    "&#x27; onclick=&#x27;alert(1)")
+END Case161;
+
+PROCEDURE Case162;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "&#106;avascript:x");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.SetList(v, "r2");
+  check("{{v1}}", TRUE, v,
+    "&amp;#106;avascript:x")
+END Case162;
+
+PROCEDURE Case163;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "l:5");
+  D.Set(v, "v2", "=");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  check("<option>{{v1}}</option>", TRUE, v,
+    "<option>l:5</option>")
+END Case163;
+
+PROCEDURE Case164;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "' onclick='alert(1)");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  check("<template\nrel = \"{{v1}}\"></template>", TRUE, v,
+    "<template\nrel = \"&#x27; onclick=&#x27;alert(1)\"></template>")
+END Case164;
+
+PROCEDURE Case165;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "/rel?x=<y>");
+  D.Set(v, "v2", "<!--");
+  D.Set(v, "v3", "</noscript><b>");
+  D.Set(v, "v4", "]]><b>");
+  D.Set(v, "v5", "javascript:alert(1)");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("<math class=\"/{{v2}}/\">{{v5}}</math>", TRUE, v,
+    "<math class=\"/&lt;!--/\">javascript:alert(1)</math>")
+END Case165;
+
+PROCEDURE Case166;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "'><img src=x onerror=alert(1)>");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.SetList(v, "r1");
+  D.SetList(v, "r2");
+  check("{{v1}}<style></style>", TRUE, v,
+    "&#x27;&gt;&lt;img src=x onerror=alert(1)&gt;<style></style>")
+END Case166;
+
+PROCEDURE Case167;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "java");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("{{v1}}", TRUE, v,
+    "java")
+END Case167;
+
+PROCEDURE Case168;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "\\");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("<img/>--!></img>", TRUE, v,
+    "<img/>--!></img>")
+END Case168;
+
+PROCEDURE Case169;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "\u{a0}javascript:x");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("{{v1}}", TRUE, v,
+    "\u{a0}javascript:x")
+END Case169;
+
+PROCEDURE Case170;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "javascript:alert(1)");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("<form >{{v1}}</form>", TRUE, v,
+    "<form >javascript:alert(1)</form>")
+END Case170;
+
+PROCEDURE Case171;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "&lt;b&gt;");
+  D.Set(v, "v2", "tel");
+  D.Set(v, "v3", "java");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("{{v1}}{{v2}}{{v3}}", TRUE, v,
+    "&amp;lt;b&amp;gt;teljava")
+END Case171;
+
+PROCEDURE Case172;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "</textarea><b>");
+  D.Set(v, "v2", "/rel?x=<y>");
+  D.Set(v, "v3", "vbscript:x");
+  D.Set(v, "v4", ">");
+  D.Set(v, "v5", "</svg><b>");
+  D.Set(v, "v6", "\" onclick=\"alert(1)");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("<base {{#if f0}}to=\"{{#if f0}}tel:{{else}}</title{{/if}}text \"{{/if}} ><table\u{c}id = ''>{{v4}}{{v5}}{{v6}}</table></base>", TRUE, v,
+    "<base to=\"tel:text \" ><table\u{c}id = ''>&gt;&lt;/svg&gt;&lt;b&gt;&quot; onclick=&quot;alert(1)</table></base>")
+END Case172;
+
+PROCEDURE Case173;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "</title><script>x</script>");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("<mtext>{{v1}}</mtext>", TRUE, v,
+    "<mtext>&lt;/title&gt;&lt;script&gt;x&lt;/script&gt;</mtext>")
+END Case173;
+
+PROCEDURE Case174;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "]]><b>");
+  D.Set(v, "v2", "/");
+  D.Set(v, "v3", "<![CDATA[");
+  D.Set(v, "v4", "\u{1} javascript:x");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  check("<table\nbackground=\"{{v1}}\">{{v2}}/>{{v4}}</table>", TRUE, v,
+    "<table\nbackground=\"]]&gt;&lt;b&gt;\">//>\u{1} javascript:x</table>")
+END Case174;
+
+PROCEDURE Case175;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", ">");
+  D.Set(v, "v2", ">");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("{{#if f0}}>{{/if}}{{v2}}", TRUE, v,
+    ">&gt;")
+END Case175;
+
+PROCEDURE Case176;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "http://h/?a=1&b=\"2\"");
+  D.Set(v, "v2", "tel");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("{{v1}}&", TRUE, v,
+    "http://h/?a=1&amp;b=&quot;2&quot;&")
+END Case176;
+
+PROCEDURE Case177;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "JaVa\tScRiPt:alert(1)");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  check("<a>{{v1}}</a>", TRUE, v,
+    "<a>JaVa\tScRiPt:alert(1)</a>")
+END Case177;
+
+PROCEDURE Case178;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "a&b=c#?d");
+  D.Set(v, "v2", "{{a}}");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("{{#if f1}}\r{{else}}\u{212a}{{/if}}", TRUE, v,
+    "\u{212a}")
+END Case178;
+
+PROCEDURE Case179;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "</style><b>");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("<MI\ntype src></MI >", TRUE, v,
+    "<MI\ntype src></MI >")
+END Case179;
+
+PROCEDURE Case180;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "-->");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.SetList(v, "r1");
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("{{v1}}", TRUE, v,
+    "--&gt;")
+END Case180;
+
+PROCEDURE Case181;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", ";");
+  D.Set(v, "v2", "\u{e9}\u{1d11e}");
+  D.Set(v, "v3", ">");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  check("<foreignObject value=\"{{v1}}</style>{{v3}}\" ></foreignObject>", TRUE, v,
+    "<foreignObject value=\";</style>&gt;\" ></foreignObject>")
+END Case181;
+
+PROCEDURE Case182;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "</title><script>x</script>");
+  D.Set(v, "v2", " onload=x ");
+  D.Set(v, "v3", "</textarea><b>");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("{{v1}}{{#if f0}}{{v2}}{{else}}{{v3}}{{/if}}", TRUE, v,
+    "&lt;/title&gt;&lt;script&gt;x&lt;/script&gt;&lt;/textarea&gt;&lt;b&gt;")
+END Case182;
+
+PROCEDURE Case183;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "javascript:alert(1)");
+  D.Set(v, "v2", "//h");
+  D.Set(v, "v3", "#");
+  D.Set(v, "v4", "' onclick='alert(1)");
+  D.Set(v, "v5", "100% \u{e9}+/\n%2F");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("<desc class=\n\"{{v1}}\">{{v2}}{{v3}}{{#if f1}}stylesheet{{else}}\u{a0}{{/if}}</desc>", TRUE, v,
+    "<desc class=\n\"javascript:alert(1)\">//h#\u{a0}</desc>")
+END Case183;
+
+PROCEDURE Case184;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "--!><b>");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  check("{{v1}}", TRUE, v,
+    "--!&gt;&lt;b&gt;")
+END Case184;
+
+PROCEDURE Case185;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "JaVa\tScRiPt:alert(1)");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("&", TRUE, v,
+    "&")
+END Case185;
+
+PROCEDURE Case186;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "l:5");
+  D.Set(v, "v2", "l:5");
+  D.Set(v, "v3", "x");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  check("{{v1}}{{v2}}{{v3}}", TRUE, v,
+    "l:5l:5x")
+END Case186;
+
+PROCEDURE Case187;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "data:text/html,x");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  check("<div\n@click=&#x003F>", TRUE, v,
+    "<div\n@click=&#x003F>")
+END Case187;
+
+PROCEDURE Case188;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "\\");
+  D.Set(v, "v2", "javascript:alert(1)");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  check("{{v1}}{{v2}}", TRUE, v,
+    "\\javascript:alert(1)")
+END Case188;
+
+PROCEDURE Case189;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "javascript:alert(1)");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("{{v1}}", TRUE, v,
+    "javascript:alert(1)")
+END Case189;
+
+PROCEDURE Case190;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "#");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("{{v1}}", TRUE, v,
+    "#")
+END Case190;
+
+PROCEDURE Case191;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "data:text/html,x");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.SetList(v, "r1");
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("<meta\u{c}aria-label=\"&#63;&#63;\">{{v1}}</meta>", TRUE, v,
+    "<meta\u{c}aria-label=\"&#63;&#63;\">data:text/html,x</meta>")
+END Case191;
+
+PROCEDURE Case192;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "tel:5");
+  D.Set(v, "v2", "=");
+  D.Set(v, "v3", "/");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.SetList(v, "r1");
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("{{v1}}{{v2}}{{v3}}", TRUE, v,
+    "tel:5=/")
+END Case192;
+
+PROCEDURE Case193;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "http://h/?a=1&b=\"2\"");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("{{v1}}", TRUE, v,
+    "http://h/?a=1&amp;b=&quot;2&quot;")
+END Case193;
+
+PROCEDURE Case194;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "--!><b>");
+  D.Set(v, "v2", "tel:5");
+  D.Set(v, "v3", "javascript:alert(1)");
+  D.Set(v, "v4", "&");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("<img xlink:href=\"{{v1}}\"/content=\"\" >{{v2}}{{v3}}{{v4}}</img>", TRUE, v,
+    "<img xlink:href=\"--!&gt;&lt;b&gt;\"/content=\"\" >tel:5javascript:alert(1)&amp;</img>")
+END Case194;
+
+PROCEDURE Case195;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "<");
+  D.Set(v, "v2", "\u{1} javascript:x");
+  D.Set(v, "v3", "java");
+  D.Set(v, "v4", "/");
+  D.Set(v, "v5", "&quot;");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("#<div\ndata-href=\"http:<\">{{v4}}{{#each r1}}-{{/each}}</div>", TRUE, v,
+    "#<div\ndata-href=\"http:<\">/-</div>")
+END Case195;
+
+PROCEDURE Case196;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "/");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", TRUE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("{{v1}}", TRUE, v,
+    "/")
+END Case196;
+
+PROCEDURE Case197;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "</textarea><b>");
+  D.Set(v, "v2", "\u{b}");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  check("\r ", TRUE, v,
+    "\r ")
+END Case197;
+
+PROCEDURE Case198;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "\"");
+  D.SetFlag(v, "f0", FALSE);
+  D.SetFlag(v, "f1", TRUE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("{{v1}}", TRUE, v,
+    "&quot;")
+END Case198;
+
+PROCEDURE Case199;
+BEGIN
+  D.Reset(v);
+  D.Set(v, "v1", "/rel?x=<y>");
+  D.Set(v, "v2", "http://h/?a=1&b=\"2\"");
+  D.Set(v, "v3", "#");
+  D.Set(v, "v4", "]]><b>");
+  D.SetFlag(v, "f0", TRUE);
+  D.SetFlag(v, "f1", FALSE);
+  D.SetFlag(v, "f2", FALSE);
+  D.SetList(v, "r0");
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.Reset(r0);
+  D.Add(v, "r0", r0);
+  D.SetList(v, "r1");
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.Reset(r0);
+  D.Add(v, "r1", r0);
+  D.SetList(v, "r2");
+  D.Reset(r0);
+  D.Add(v, "r2", r0);
+  check("<form {{#if f1}}background=\"{{#if f1}}<!{{else}}#{{/if}}\"{{else}}value=\"{{v3}}\"{{/if}}></form>", TRUE, v,
+    "<form value=\"#\"></form>")
+END Case199;
+
+PROCEDURE All*(with: Check);
+BEGIN
+  check := with;
+  Case0;
+  Case1;
+  Case2;
+  Case3;
+  Case4;
+  Case5;
+  Case6;
+  Case7;
+  Case8;
+  Case9;
+  Case10;
+  Case11;
+  Case12;
+  Case13;
+  Case14;
+  Case15;
+  Case16;
+  Case17;
+  Case18;
+  Case19;
+  Case20;
+  Case21;
+  Case22;
+  Case23;
+  Case24;
+  Case25;
+  Case26;
+  Case27;
+  Case28;
+  Case29;
+  Case30;
+  Case31;
+  Case32;
+  Case33;
+  Case34;
+  Case35;
+  Case36;
+  Case37;
+  Case38;
+  Case39;
+  Case40;
+  Case41;
+  Case42;
+  Case43;
+  Case44;
+  Case45;
+  Case46;
+  Case47;
+  Case48;
+  Case49;
+  Case50;
+  Case51;
+  Case52;
+  Case53;
+  Case54;
+  Case55;
+  Case56;
+  Case57;
+  Case58;
+  Case59;
+  Case60;
+  Case61;
+  Case62;
+  Case63;
+  Case64;
+  Case65;
+  Case66;
+  Case67;
+  Case68;
+  Case69;
+  Case70;
+  Case71;
+  Case72;
+  Case73;
+  Case74;
+  Case75;
+  Case76;
+  Case77;
+  Case78;
+  Case79;
+  Case80;
+  Case81;
+  Case82;
+  Case83;
+  Case84;
+  Case85;
+  Case86;
+  Case87;
+  Case88;
+  Case89;
+  Case90;
+  Case91;
+  Case92;
+  Case93;
+  Case94;
+  Case95;
+  Case96;
+  Case97;
+  Case98;
+  Case99;
+  Case100;
+  Case101;
+  Case102;
+  Case103;
+  Case104;
+  Case105;
+  Case106;
+  Case107;
+  Case108;
+  Case109;
+  Case110;
+  Case111;
+  Case112;
+  Case113;
+  Case114;
+  Case115;
+  Case116;
+  Case117;
+  Case118;
+  Case119;
+  Case120;
+  Case121;
+  Case122;
+  Case123;
+  Case124;
+  Case125;
+  Case126;
+  Case127;
+  Case128;
+  Case129;
+  Case130;
+  Case131;
+  Case132;
+  Case133;
+  Case134;
+  Case135;
+  Case136;
+  Case137;
+  Case138;
+  Case139;
+  Case140;
+  Case141;
+  Case142;
+  Case143;
+  Case144;
+  Case145;
+  Case146;
+  Case147;
+  Case148;
+  Case149;
+  Case150;
+  Case151;
+  Case152;
+  Case153;
+  Case154;
+  Case155;
+  Case156;
+  Case157;
+  Case158;
+  Case159;
+  Case160;
+  Case161;
+  Case162;
+  Case163;
+  Case164;
+  Case165;
+  Case166;
+  Case167;
+  Case168;
+  Case169;
+  Case170;
+  Case171;
+  Case172;
+  Case173;
+  Case174;
+  Case175;
+  Case176;
+  Case177;
+  Case178;
+  Case179;
+  Case180;
+  Case181;
+  Case182;
+  Case183;
+  Case184;
+  Case185;
+  Case186;
+  Case187;
+  Case188;
+  Case189;
+  Case190;
+  Case191;
+  Case192;
+  Case193;
+  Case194;
+  Case195;
+  Case196;
+  Case197;
+  Case198;
+  Case199;
+  D.Reset(v); D.Reset(r0); D.Reset(r1); D.Reset(r2); D.Reset(r3);
+END All;
+END Cases.

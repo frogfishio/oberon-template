@@ -1,0 +1,47 @@
+MODULE Main;
+IMPORT T := Template, IO.Console;
+
+CONST Source = """
+  <h1>{{title}}</h1>
+  <ul>
+  {{#each guests}}
+    <li><a href="{{link}}">{{name}}</a>{{#if vip?}} (VIP){{/if}}</li>
+  {{else}}
+    <li>Nobody yet</li>
+  {{/each}}
+  </ul>
+  """;
+
+(* Called when an address comes in. A real program would ask the guest for another one. *)
+PROCEDURE SetLink(VAR guest: T.Values; address: STRING);
+BEGIN
+  IF ~T.HasSafeScheme(address) THEN address := "/people" END;
+  T.Set(guest, "link", address)
+END SetLink;
+
+PROCEDURE main(): INTEGER;
+VAR page: T.Template; values, guest: T.Values;
+    text: STRING; status, at: INTEGER;
+BEGIN
+  status := T.Compile(Source, page, at);
+  IF status = T.Ok THEN
+    T.Set(values, "title", "Fish & Chips");
+    T.SetList(values, "guests");
+
+    T.Set(guest, "name", "Ada <ada@example.org>");
+    SetLink(guest, "https://example.org/?a=1&b=2");
+    T.SetFlag(guest, "vip", TRUE);
+    T.Add(values, "guests", guest);
+
+    T.Reset(guest);
+    T.Set(guest, "name", "Bob");
+    SetLink(guest, "/people/bob");
+    T.Add(values, "guests", guest);
+
+    status := T.Render(page, values, text, at)
+  END;
+  IF status # T.Ok THEN text := T.Explain(Source, status, at) END;
+  IF Console.PrintLine(text) # 0 THEN status := 1 END;
+  RETURN status
+END main;
+END Main.

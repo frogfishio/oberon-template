@@ -1,0 +1,214 @@
+MODULE Judge;
+(* Whether hostile values changed anything on a page but the places they were put in.
+   The same page is rendered twice: with a mark for each value, ZvNZ, and with the
+   hostile values. Both are read by Markup and compared. *)
+IMPORT Markup, Model, Text;
+
+CONST
+  Addresses = "|href|src|action|formaction|data-href|xlink:href|background|poster|cite|data|";
+  Raw = "|script|style|xmp|iframe|noembed|noframes|noscript|plaintext|";
+
+VAR good, evil: Markup.Page; changed*: INTEGER;             (* The links that the last Expected changed *)
+  (* An address with its values. part: odd for a value, even for a text of the template, and larger with each. encoded: which characters
+     may not stay. seen: those that a browser looks at, as places in ch. *)
+  ch: ARRAY 100000 OF CHAR; part, seen: ARRAY 100000 OF INTEGER; encoded: ARRAY 100000 OF BOOLEAN;
+
+PROCEDURE In(name, list: STRING): BOOLEAN;
+RETURN Text.Contains(list, "|" + name + "|")
+END In;
+
+(* Cut s at its first mark, whose number is n. FALSE if there is none. *)
+PROCEDURE Mark(s: STRING; VAR before: STRING; VAR n: INTEGER; VAR after: STRING): BOOLEAN;
+VAR rest, number: STRING; found: BOOLEAN; bad: INTEGER;
+BEGIN
+  found := Text.Cut(s, "Zv", before, rest) & Text.Cut(rest, "Z", number, after);
+  IF found THEN ASSERT(Text.ParseInt(number, n, bad) = 0) END
+RETURN found
+END Mark;
+
+PROCEDURE Letter(c: CHAR): BOOLEAN;
+RETURN (c >= "a") & (c <= "z") OR (c >= "A") & (c <= "Z")
+END Letter;
+
+PROCEDURE Marked(s: STRING): BOOLEAN;
+VAR before, after: STRING; n: INTEGER;
+RETURN Mark(s, before, n, after)
+END Marked;
+
+(* Find the characters of an address that give it a scheme which is not allowed, or a host that neither the template nor one value
+   alone names. s has marks. FALSE if there is none. *)
+PROCEDURE Changes(s: STRING; VAR text: ARRAY OF STRING): BOOLEAN;
+VAR rest, before, after, scheme: STRING; n, i, count, size, slashes: INTEGER; c: CHAR; found, open: BOOLEAN;
+
+  PROCEDURE Put(s: STRING; which: INTEGER; VAR size: INTEGER);
+  VAR i: INTEGER;
+  BEGIN FOR i := 0 TO LEN(s) - 1 DO ch[size] := s[i]; part[size] := which; encoded[size] := FALSE; INC(size) END
+  END Put;
+
+  PROCEDURE At(i, count: INTEGER): CHAR;
+  VAR c: CHAR;
+  BEGIN c := 0X; IF i < count THEN c := ch[seen[i]] END
+  RETURN c
+  END At;
+
+  PROCEDURE Slash(c: CHAR): BOOLEAN;
+  RETURN (c = "/") OR (c = "\\")
+  END Slash;
+
+  PROCEDURE Joined(i: INTEGER): BOOLEAN;                                      (* Does it come from another part than the one before? *)
+  RETURN part[seen[i]] # part[seen[i - 1]]
+  END Joined;
+
+  (* The host begins at i. After a slash that was encoded in it, it is none, and no @ may end that. *)
+  PROCEDURE Users(i, count: INTEGER; broken: BOOLEAN; VAR found: BOOLEAN);
+  VAR first: INTEGER;
+  BEGIN
+    first := i;
+    WHILE (i < count) & ~Slash(At(i, count)) & (At(i, count) # "?") & (At(i, count) # "#") DO
+      IF (At(i, count) = "@") & (broken OR ODD(part[seen[i]]) & (part[seen[i]] # part[seen[first]])) THEN encoded[seen[i]] := TRUE; found := TRUE END; INC(i)
+    END
+  END Users;
+
+BEGIN
+  size := 0; n := 0; rest := s; slashes := 0;
+  WHILE Mark(rest, before, count, after) DO Put(before, n, size); Put(text[count], n + 1, size); INC(n, 2); rest := after END; Put(rest, n, size);
+  (* Browsers drop these three everywhere, and at the beginning also blanks and other control characters. *)
+  count := 0; FOR i := 0 TO size - 1 DO c := ch[i]; IF (c # "\t") & (c # "\n") & (c # "\r") & ((count > 0) OR (c > " ")) THEN seen[count] := i; INC(count) END END;
+  i := 0; found := FALSE;
+  WHILE Letter(At(i, count)) OR (i > 0) & ((At(i, count) >= "0") & (At(i, count) <= "9") OR (At(i, count) = "+") OR (At(i, count) = "-") OR (At(i, count) = ".")) DO scheme := scheme + STR(At(i, count)); INC(i) END;
+  scheme := Text.LowerASCII(scheme);
+  IF (i > 0) & (At(i, count) = ":") THEN
+    found := ~In(scheme, "|http|https|mailto|") & ~((scheme = "tel") & (part[seen[i]] = 0));
+    IF found THEN encoded[seen[i]] := TRUE END; INC(i); open := (scheme = "http") OR (scheme = "https")
+  ELSE
+    i := 0; open := Slash(At(0, count)) & Slash(At(1, count));
+    IF open & Joined(1) THEN encoded[seen[1]] := TRUE; found := TRUE; open := FALSE END
+  END;
+  IF open THEN
+    WHILE ~found & Slash(At(i, count)) DO INC(slashes); IF (slashes > 1) & Joined(i) THEN encoded[seen[i]] := TRUE; found := TRUE END; INC(i) END;
+    Users(i, count, found, found)
+  END
+RETURN found
+END Changes;
+
+(* A value as it stands in a page, or as a reader gives it. Its first character is ch[from]. *)
+PROCEDURE Changed(s: STRING; from: INTEGER; page: BOOLEAN): STRING;
+VAR out, a: STRING; i, start: INTEGER;
+BEGIN
+  start := 0;
+  FOR i := 0 TO LEN(s) DO
+    IF (i = LEN(s)) OR (from >= 0) & encoded[from + i] THEN
+      ASSERT(Text.Substr(s, start, i - start, a)); IF page THEN a := Model.Escape(a) ELSE a := Markup.Lines(a) END; out := out + a; start := i + 1;
+      IF i < LEN(s) THEN out := out + Model.Encode(STR(s[i])) END
+    END
+  END
+RETURN out
+END Changed;
+
+(* s with those of its characters encoded that ch[from..to) has so. s is as the page has it, perhaps with more in front, and these
+   characters are the first of their kind behind a value. *)
+PROCEDURE Own(s: STRING; from, to: INTEGER): STRING;
+VAR out, a, b: STRING; i: INTEGER;
+BEGIN
+  FOR i := from TO to - 1 DO IF encoded[i] THEN ASSERT(Text.Cut(s, STR(ch[i]), a, b)); out := out + (a + Model.Encode(STR(ch[i]))); s := b END END
+RETURN out + s
+END Own;
+
+PROCEDURE Query(before: STRING): BOOLEAN;
+RETURN Text.Contains(before, "?") OR Text.Contains(before, "#")
+END Query;
+
+(* s with the values in it, in an address percent-encoded after a question mark or a number sign. *)
+PROCEDURE Filled(s: STRING; address: BOOLEAN; VAR text: ARRAY OF STRING): STRING;
+VAR out, rest, before, after: STRING; query, bad: BOOLEAN; n, from: INTEGER;
+BEGIN
+  rest := s; query := FALSE; bad := address & Changes(s, text); from := 0;
+  WHILE Mark(rest, before, n, after) DO
+    query := query OR Query(before); IF bad THEN out := out + Own(before, from, from + LEN(before)) ELSE out := out + before END; INC(from, LEN(before));
+    IF address & query THEN out := out + Model.Encode(text[n]) ELSIF bad THEN out := out + Changed(text[n], from, FALSE) ELSE out := out + Changed(text[n], -1, FALSE) END;
+    INC(from, LEN(text[n])); rest := after
+  END;
+  IF bad THEN rest := Own(rest, from, from + LEN(rest)) END
+RETURN out + rest
+END Filled;
+
+(* The page that the hostile values should give. Which marks are in a query is what
+   Markup says about them. *)
+PROCEDURE Expected*(page: STRING; VAR text: ARRAY OF STRING): STRING;
+VAR out, rest, place, before, after, raw: STRING; i, n, k, from, end: INTEGER; address, query, bad: BOOLEAN;
+BEGIN
+  Markup.Read(page, Markup.Flat, good); rest := page; changed := 0;
+  FOR i := 0 TO good.count - 1 DO
+    place := good.item[i].b; query := FALSE; address := In(good.item[i].a, Addresses) & (good.item[i].kind = Markup.Attribute); from := 0; end := 0;
+    bad := address & Marked(place) & Changes(place, text); INC(changed, ORD(bad));
+    WHILE Mark(place, before, n, after) DO
+      query := query OR address & Query(before); place := after; end := from + LEN(before);
+      ASSERT(Mark(rest, raw, k, after) & (k = n)); rest := after; IF bad THEN raw := Own(raw, from, end) END; from := end;
+      IF query THEN out := out + (raw + Model.Encode(text[n])) ELSIF bad THEN out := out + (raw + Changed(text[n], from, TRUE)) ELSE out := out + (raw + Changed(text[n], -1, TRUE)) END;
+      INC(from, LEN(text[n]))
+    END;
+    IF bad THEN rest := Own(rest, from, from + LEN(place)) END
+  END;
+  ASSERT(~Marked(rest))
+RETURN out + rest
+END Expected;
+
+(* Places where no value is safe. *)
+PROCEDURE Refused(tag, name, refresh, rel: STRING): BOOLEAN;
+RETURN Text.StartsWith(name, "on") OR Text.StartsWith(name, "data-on") OR In(name, "|style|srcset|srcdoc|http-equiv|encoding|@click|x-on:y|to|")
+  OR (tag = "script") & ~In(name, "|title|class|id|aria-label|") & ~Text.StartsWith(name, "data-")
+  OR (tag = "meta") & (name = "content") & (refresh # "")
+  OR (tag = "link") & (name = "href") & (Text.LowerASCII(rel) # "=canonical")
+  OR In(tag, "|base|object|use|iframe|") & In(name, Addresses) & (name # "data-href")
+END Refused;
+
+(* The scheme of an address, as a browser finds it. *)
+PROCEDURE Scheme(address: STRING): STRING;
+VAR s: STRING; i, c: INTEGER; done: BOOLEAN;
+BEGIN
+  i := 0; WHILE (i < LEN(address)) & (address[i] <= " ") DO INC(i) END; done := FALSE;
+  WHILE ~done & (i < LEN(address)) DO
+    c := ORD(address[i]); INC(i);
+    IF (c = 9) OR (c = 10) OR (c = 13) THEN
+    ELSIF (c >= 65) & (c <= 90) OR (c >= 97) & (c <= 122) OR (s # "") & ((c >= 48) & (c <= 57) OR (c = 43) OR (c = 45) OR (c = 46)) THEN s := s + STR(CHR(c))
+    ELSE done := TRUE; IF c # 58 THEN s := "" END END
+  END;
+  IF ~done THEN s := "" END
+RETURN Text.LowerASCII(s)
+END Scheme;
+
+(* Another attribute of the same tag: "=" and its value, or "" if there is none. *)
+PROCEDURE Other(tag: INTEGER; name: STRING): STRING;
+VAR i: INTEGER; s: STRING;
+BEGIN i := tag + 1; WHILE (i < good.count) & (good.item[i].kind = Markup.Attribute) DO IF good.item[i].a = name THEN s := "=" + good.item[i].b END; INC(i) END
+RETURN s
+END Other;
+
+(* What is wrong, or an empty text. page has the marks and hostile the values. *)
+PROCEDURE Compare*(page, hostile: STRING; how: INTEGER; VAR text: ARRAY OF STRING): STRING;
+VAR why, scheme, before, after: STRING; i, j, tag, n: INTEGER; g, e, none: Markup.Item; address: BOOLEAN;
+BEGIN
+  Markup.Read(page, how, good); Markup.Read(hostile, how, evil); tag := 0;
+  i := 0; j := 0;
+  WHILE (why = "") & (i < good.count) DO
+    g := good.item[i]; e := none; IF j < evil.count THEN e := evil.item[j] END; INC(j);
+    IF (g.kind = Markup.Content) & ~In(g.a, Raw) & Marked(g.b) & (Filled(g.b, FALSE, text) = "") THEN DEC(j)      (* A page has no empty texts. *)
+    ELSIF (g.kind # e.kind) OR (g.a # e.a) THEN why := "structure"
+    ELSIF Marked(g.a) THEN why := "a value in a name"
+    ELSIF g.kind = Markup.Start THEN tag := i
+    ELSIF (g.kind = Markup.Attribute) & Marked(g.b) THEN
+      address := In(g.a, Addresses);
+      IF Refused(good.item[tag].a, g.a, Other(tag, "http-equiv"), Other(tag, "rel")) THEN why := "a value in " + g.a
+      ELSIF Filled(g.b, address, text) # e.b THEN why := "the attribute " + g.a
+      ELSIF address THEN
+        scheme := Scheme(e.b); ASSERT(Mark(g.b, before, n, after));
+        IF ~In(scheme, "||http|https|mailto|") & ((scheme # "tel") OR (Scheme(before) # "tel")) THEN why := "the scheme " + scheme END
+      END
+    ELSIF Marked(g.b) & ((g.kind = Markup.Comment) OR In(g.a, Raw)) THEN why := "a value in a comment or " + g.a
+    ELSIF Filled(g.b, FALSE, text) # e.b THEN why := "the text of " + g.a END;
+    INC(i)
+  END;
+  IF (why = "") & (j # evil.count) THEN why := "structure" END
+RETURN why
+END Compare;
+END Judge.

@@ -1,0 +1,119 @@
+(** Compiles a template once and renders it many times. Values are escaped for the place where they land in the page.
+
+    `Compile` takes the template, `Set` and its sisters fill in the values, and `Render` makes the page. In the template
+    {{name}} stands for a value, {{#each name}} and {{/each}} repeat a part for each item of a list, and {{#if name}}, {{else}}
+    and {{/if}} choose. {{name?}} is empty if the value was never set. Without the question mark that is an error.
+
+    A template that puts a value where escaping cannot make it safe does not compile. Values may come from anyone, but templates
+    must be your own. Templates, values and streams are plain values: assign them freely, there is nothing to close. It needs a
+    heap. *)
+MODULE Template;
+
+(* Shared contract. The parts in Template/ belong to this module:
+   Values holds the data, Html tracks where in a page a value would land,
+   Compile turns source into code, Render runs that code. *)
+
+CONST
+  (** It worked. *)
+  Ok* = 0;
+  (** From `Next`: the page is complete. *)
+  Done* = 1;
+  (** A limit is negative, or the part for `Next` is empty or not inside `dst`. This is a mistake in the program. *)
+  InvalidRange* = 2;
+  (** A tag in {{ and }} is written wrongly, or matches no open block. *)
+  Syntax* = 3;
+  (** The template ends inside a tag, a block or an element. The place is where that began. *)
+  Truncated* = 4;
+  (** The template is longer than MaxSource, or the values have more than MaxData bytes. *)
+  TooLarge* = 5;
+  (** More than MaxDepth blocks are open, or elements inside svg or math are nested too deeply. *)
+  TooDeep* = 6;
+  (** Browsers may read this HTML in different ways, so `Compile` refuses it, also without a value near it. *)
+  Markup* = 7;
+  (** A value stands inside script, style or another element whose content is no plain text. Put it in a data- attribute
+      instead. *)
+  UnsafeElement* = 8;
+  (** A value stands in a comment or a declaration. *)
+  UnsafeComment* = 9;
+  (** A value stands inside a tag but not in a quoted attribute. *)
+  UnsafeName* = 10;
+  (** A value stands in an attribute without quotes. Put quotes around it. *)
+  UnsafeUnquoted* = 11;
+  (** A value stands in an attribute that is not known to be safe, such as onclick, style or srcset. *)
+  UnsafeAttribute* = 12;
+  (** A value stands right after an ampersand that is not finished. Write &amp; for it. *)
+  UnsafeReference* = 13;
+  (** The ways through a block leave the page in different places. At a value: a block decides whether it stands behind the ? of
+      a URL. *)
+  UnsafeBlock* = 14;
+  (** The template's own text gives a link with a value another scheme than http, https or mailto, such as sms. `Compile`
+      gives it, or `Render` if several blocks make the scheme together. **No value can cause it**: `Render` makes such a link
+      harmless and goes on. *)
+  UnsafeURL* = 15;
+  (** There is no value for this name. Write {{name?}} if it may be missing. *)
+  MissingValue* = 16;
+  (** A flag or a list stands where a text must be, or something else than a list in {{#each}}. *)
+  WrongKind* = 17;
+  (** The name given to `Set` or one of its sisters is not one: a letter of ASCII or _ comes first, then also digits and -. It
+      has at most MaxNameLength characters. The word else is taken. *)
+  InvalidName* = 18;
+  (** A set of values has more than MaxNames names. *)
+  TooManyNames* = 19;
+  (** `Add` was called before `SetList`, or for a name that is no list. *)
+  NoList* = 20;
+  (** The page would be longer than `output` of the limits. *)
+  OutputLimit* = 21;
+  (** The page runs more tags than `steps` of the limits. *)
+  StepLimit* = 22;
+  (** The template never had a `Compile` that gave Ok. *)
+  NotCompiled* = 23;
+
+  (** The longest template in characters. *)
+  MaxSource* = 1048576;   (* LIMITS.md#longest-template *)
+  (** How many blocks can be open inside each other. *)
+  MaxDepth* = 32;   (* LIMITS.md#open-blocks *)
+  (** How many names one set of values can have. Each item of a list has its own. *)
+  MaxNames* = 128;   (* LIMITS.md#names-in-a-set *)
+  (** The longest name in characters. *)
+  MaxNameLength* = 64;   (* LIMITS.md#length-of-a-name *)
+  (** How many bytes the names and data of one set of values can have, with all its lists. *)
+  MaxData* = 16777216;   (* LIMITS.md#data-in-a-set *)
+  (** The longest page that `Render` makes, in bytes of UTF-8. *)
+  DefaultOutput* = 16777216;
+  (** How many tags `Render` runs at most, counting each pass of a loop. *)
+  DefaultSteps* = 2000000;
+
+(** The reason for a status in words, such as "no value was set for this name". `Explain` adds the place. *)
+PROCEDURE Describe*(status: INTEGER): STRING;
+VAR s: STRING;
+BEGIN
+  CASE status OF
+    Ok: s := "no error"
+  | Done: s := "the output is complete"
+  | InvalidRange: s := "a range or limit is outside its bounds"
+  | Syntax: s := "this tag is malformed or does not match an open block"
+  | Truncated: s := "the template ends before this is closed"
+  | TooLarge: s := "the template or its data is too large"
+  | TooDeep: s := "blocks are nested too deeply"
+  | Markup: s := "browsers could read this HTML in more than one way"
+  | UnsafeElement: s := "a value cannot be made safe inside this element"
+  | UnsafeComment: s := "a value cannot be placed in a comment or declaration"
+  | UnsafeName: s := "a value inside a tag must be in a quoted attribute"
+  | UnsafeUnquoted: s := "put quotes around this attribute value"
+  | UnsafeAttribute: s := "this attribute is not known to be safe for a value"
+  | UnsafeReference: s := "write the ampersand before this as &amp;, and any other character as itself"
+  | UnsafeBlock: s := "this block could leave the page inside different markup"
+  | UnsafeURL: s := "the link would get a scheme other than http, https and mailto, or a host that the template does not name"
+  | MissingValue: s := "no value was set for this name"
+  | WrongKind: s := "the value has the wrong kind for this tag"
+  | InvalidName: s := "a value has an invalid name"
+  | TooManyNames: s := "a set of values has too many names"
+  | NoList: s := "call SetList before Add"
+  | OutputLimit: s := "the output is larger than its limit"
+  | StepLimit: s := "rendering needs more steps than its limit"
+  | NotCompiled: s := "the template has not been compiled"
+  ELSE s := "unknown template status"
+  END;
+  RETURN s
+END Describe;
+END Template.

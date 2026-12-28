@@ -1,0 +1,158 @@
+MODULE Template;
+
+(* The scheme of a URL, read the way browsers read it: leading spaces and
+   control characters do not count, and tab, LF and CR never count. The same
+   steps run over literal text when compiling and over values when rendering,
+   so a scheme split over several values is still seen whole. *)
+CONST
+  UrlStart = 0; UrlScheme = 1; UrlSettled = 2; UrlBad = 3; UrlUnknown = 4;
+  SchemeRoom = 8;   (* LIMITS.md#longest-scheme *)
+
+  HostStart = 0; HostScheme = 1;
+  HostColon = 2;     (* behind http: or https: *)
+  HostSlash = 3;     (* one slash, and no scheme before it *)
+  HostSlashes = 4;   (* the host begins here *)
+  HostName = 5;
+  HostBroken = 6;    (* the host already has a %2F, with which it is none *)
+  HostSettled = 7;
+
+TYPE
+  Url = RECORD
+    state, count: INTEGER;
+    scheme: ARRAY SchemeRoom OF CHAR
+  END;
+
+  (* joined: a value or a block stands behind the last slash or, in HostName, behind the first character of the host. It may be
+     empty. ref: an unfinished character reference of the template. late: the reference that has just ended moved the host. *)
+  Host = RECORD state: INTEGER; joined, inRef, late: BOOLEAN; ref: STRING END;
+
+PROCEDURE Lower(c: CHAR): CHAR;
+BEGIN
+  IF (c >= "A") & (c <= "Z") THEN c := CHR(ORD(c) + 32) END;
+  RETURN c
+END Lower;
+
+(* literal: everything so far is template text. Only then may the scheme be tel. *)
+PROCEDURE UrlStep(VAR u: Url; c: CHAR; literal: BOOLEAN);
+VAR s: STRING;
+BEGIN
+  IF (u.state <= UrlScheme) & (c # "\t") & (c # "\n") & (c # "\r") THEN
+    IF (u.state = UrlStart) & (c <= " ") THEN (* still leading *)
+    ELSIF IsLetter(c) OR (u.state = UrlScheme) & (IsDigit(c) OR (c = "+") OR (c = "-") OR (c = ".")) THEN
+      u.state := UrlScheme;
+      IF u.count < SchemeRoom - 1 THEN u.scheme[u.count] := Lower(c); u.scheme[u.count + 1] := 0X END;
+      INC(u.count)
+    ELSIF (u.state = UrlScheme) & (c = ":") THEN
+      s := STR(u.scheme);
+      IF (u.count < SchemeRoom) & ((s = "http") OR (s = "https") OR (s = "mailto") OR literal & (s = "tel")) THEN u.state := UrlSettled
+      ELSE u.state := UrlBad
+      END
+    ELSE u.state := UrlSettled
+    END
+  END
+END UrlStep;
+
+(* TRUE if c moves the link to another host than its author meant. A browser finds a host behind two slashes, and skips further
+   ones. So // counts only where one piece of text has both: the template, or one value. With /{{user}}/{{repo}} an empty user
+   would otherwise make a host of the repo, and with https://{{host}}/{{page}} an empty host one of the page. In a host, an @ of
+   a value makes a user name of all that stands before it. Tab, LF and CR count nowhere, and blanks and control characters not
+   at the beginning, as for a browser. *)
+PROCEDURE HostChar(VAR h: Host; u: Url; c: CHAR; literal: BOOLEAN): BOOLEAN;
+VAR slash, moves: BOOLEAN; s: STRING;
+BEGIN
+  slash := (c = "/") OR (c = "\\"); moves := FALSE;
+  IF (h.state = HostSettled) OR (c = "\t") OR (c = "\n") OR (c = "\r") THEN (* no more to learn *)
+  ELSIF h.state = HostStart THEN
+    IF slash THEN h.state := HostSlash; h.joined := FALSE
+    ELSIF u.state = UrlScheme THEN h.state := HostScheme
+    ELSIF c > " " THEN h.state := HostSettled
+    END
+  ELSIF h.state = HostScheme THEN
+    IF u.state # UrlScheme THEN
+      s := STR(u.scheme); h.state := HostSettled;
+      IF (c = ":") & ((s = "http") OR (s = "https")) THEN h.state := HostColon END
+    END
+  ELSIF slash & h.joined & ((h.state = HostSlash) OR (h.state = HostSlashes)) THEN
+    moves := TRUE;
+    IF h.state = HostSlash THEN h.state := HostSettled ELSE h.state := HostBroken END
+  ELSIF slash & (h.state <= HostSlashes) THEN h.state := HostSlashes; h.joined := FALSE
+  ELSIF slash OR (c = "?") OR (c = "#") OR (h.state = HostSlash) THEN h.state := HostSettled
+  ELSIF h.state = HostBroken THEN moves := c = "@"
+  ELSIF h.state = HostName THEN moves := h.joined & ~literal & (c = "@")
+  ELSE h.state := HostName; h.joined := FALSE
+  END;
+  RETURN moves
+END HostChar;
+
+(* The character that a reference in the template stands for, as far as it matters for a host. Any other is an x. A name counts only
+   if it was closed with ";". *)
+PROCEDURE Referred(ref: STRING; closed: BOOLEAN): CHAR;
+VAR c: CHAR; i, n, base, digit: INTEGER;
+BEGIN
+  c := "x";
+  IF closed & (ref = "Tab") THEN c := "\t" ELSIF closed & (ref = "NewLine") THEN c := "\n"
+  ELSIF closed & (ref = "sol") THEN c := "/" ELSIF closed & (ref = "bsol") THEN c := "\\"
+  ELSIF closed & (ref = "quest") THEN c := "?" ELSIF closed & (ref = "num") THEN c := "#"
+  ELSIF closed & (ref = "commat") THEN c := "@"
+  ELSIF (LEN(ref) > 1) & (ref[0] = "#") THEN
+    base := 10; i := 1; n := 0; IF Lower(ref[1]) = "x" THEN base := 16; i := 2 END;
+    WHILE (i < LEN(ref)) & (n < 128) DO   (* LIMITS.md#fixed-by-the-standard *)
+      IF IsDigit(ref[i]) THEN digit := ORD(ref[i]) - ORD("0") ELSE digit := ORD(Lower(ref[i])) - ORD("a") + 10 END;
+      n := n * base + digit; INC(i)
+    END;
+    IF (n > 0) & (n < 128) THEN c := CHR(n) END   (* LIMITS.md#fixed-by-the-standard *)
+  END;
+  RETURN c
+END Referred;
+
+(* Does c belong to the reference that begins with ref? A number ends at the first character that is no digit of it. *)
+PROCEDURE RefPart(ref: STRING; c: CHAR): BOOLEAN;
+VAR part, number: BOOLEAN;
+BEGIN
+  number := (ref # "") & (ref[0] = "#");
+  IF ref = "" THEN part := IsLetter(c) OR IsDigit(c) OR (c = "#")
+  ELSIF ~number THEN part := IsLetter(c) OR IsDigit(c)
+  ELSIF (LEN(ref) > 1) & (Lower(ref[1]) = "x") THEN part := IsDigit(c) OR (Lower(c) >= "a") & (Lower(c) <= "f")
+  ELSE part := IsDigit(c) OR (ref = "#") & (Lower(c) = "x")
+  END;
+  RETURN part
+END RefPart;
+
+(* Call it for each character after UrlStep, which has read the scheme. Behind that the template may write references, and a
+   browser sees what they stand for. TRUE if c moves the host. If h.late, the reference before c did. That one is written by now,
+   and a %2F behind it leaves the link without a host. *)
+PROCEDURE HostStep(VAR h: Host; u: Url; c: CHAR; literal: BOOLEAN): BOOLEAN;
+VAR done, moves: BOOLEAN;
+BEGIN
+  done := FALSE; moves := FALSE; h.late := FALSE;
+  IF h.inRef THEN
+    done := RefPart(h.ref, c);
+    IF done THEN
+      IF (c = "0") & ((h.ref = "#") OR (h.ref = "#x") OR (h.ref = "#X")) THEN (* padding *)
+      ELSIF LEN(h.ref) < 40 THEN h.ref := h.ref + STR(c)   (* LIMITS.md#longest-reference *)
+      END
+    ELSE h.inRef := FALSE; done := c = ";"; h.late := HostChar(h, u, Referred(h.ref, done), TRUE);
+      IF h.late THEN h.state := HostBroken END
+    END
+  END;
+  IF ~done THEN
+    IF literal & (c = "&") & (h.state >= HostColon) & (h.state < HostSettled) THEN h.inRef := TRUE; h.ref := ""
+    ELSE moves := HostChar(h, u, c, literal)
+    END
+  END;
+  RETURN moves
+END HostStep;
+
+(** Whether this whole address is relative or begins with http:, https: or mailto:. Ask it when a person enters a link, to
+    refuse another one there. `Render` would write its colon as %3A, and the link would lead nowhere.
+
+    It says nothing about **where** an address leads: https://evil.example and //evil.example are TRUE, so it is no check for a
+    redirect. www.example.org:8080 is FALSE, since a browser takes the part before the colon for a scheme. *)
+PROCEDURE HasSafeScheme*(address: STRING): BOOLEAN;
+VAR u: Url; i: INTEGER;
+BEGIN
+  i := 0;
+  WHILE (i < LEN(address)) & (u.state <= UrlScheme) DO UrlStep(u, address[i], FALSE); INC(i) END;
+  RETURN u.state # UrlBad
+END HasSafeScheme;
+END Template.

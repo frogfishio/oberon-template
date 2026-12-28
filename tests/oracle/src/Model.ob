@@ -1,0 +1,166 @@
+MODULE Model;
+(* A second renderer, written from the README. It cuts the source into tags and text,
+   and walks through them again for every row of a list. Short and slow, and it shares
+   no code with the library. *)
+IMPORT D := Data, Buffer, Text;
+
+CONST Missing* = 1; WrongKind* = 2; Most = 4000;
+
+TYPE
+  Token = RECORD at: INTEGER; tag: BOOLEAN; text: STRING END;       (* A tag without its braces. *)
+  Scopes = ARRAY 20 OF D.Values;
+
+VAR
+  source: ARRAY 100000 OF CHAR; size: INTEGER;
+  tokens: ARRAY Most OF Token; count, pos: INTEGER; scopes: Scopes; escape: BOOLEAN; out: STRING; failure*, at*: INTEGER;
+
+PROCEDURE Escape*(s: STRING): STRING;
+VAR i: INTEGER;
+BEGIN
+  FOR i := 0 TO LEN(s) - 1 DO
+    CASE ORD(s[i]) OF
+      38: Buffer.AddText("&amp;") | 60: Buffer.AddText("&lt;") | 62: Buffer.AddText("&gt;") | 34: Buffer.AddText("&quot;") | 39: Buffer.AddText("&#x27;")
+    ELSE Buffer.Add(s[i]) END
+  END
+RETURN Buffer.Take()
+END Escape;
+
+(* Everything but the unreserved characters of RFC 3986, as %XX for each byte in UTF-8. *)
+PROCEDURE Encode*(s: STRING): STRING;
+CONST Digits = "0123456789ABCDEF";
+VAR r: STRING; data: BYTES; i, b: INTEGER;
+BEGIN
+  data := Text.Encode(s);
+  FOR i := 0 TO LEN(data) - 1 DO
+    b := data[i];
+    IF (b >= 48) & (b <= 57) OR (b >= 65) & (b <= 90) OR (b >= 97) & (b <= 122) OR (b = 45) OR (b = 46) OR (b = 95) OR (b = 126) THEN r := r + STR(CHR(b))
+    ELSE r := r + "%" + STR(Digits[b DIV 16]) + STR(Digits[b MOD 16]) END
+  END
+RETURN r
+END Encode;
+
+PROCEDURE Part(s: STRING; from, end: INTEGER): STRING;
+VAR r: STRING;
+BEGIN IF end > from THEN ASSERT(Text.Substr(s, from, end - from, r)) END
+RETURN r
+END Part;
+
+PROCEDURE Is(s: STRING; at: INTEGER; what: STRING): BOOLEAN;
+VAR i: INTEGER;
+BEGIN i := 0; WHILE (i < LEN(what)) & (at + i < LEN(s)) & (s[at + i] = what[i]) DO INC(i) END
+RETURN i = LEN(what)
+END Is;
+
+PROCEDURE Space(c: CHAR): BOOLEAN;
+RETURN (c = " ") OR (c = "\t") OR (c = "\n") OR (c = "\r")
+END Space;
+
+PROCEDURE Trimmed(s: STRING): STRING;
+VAR i, end: INTEGER;
+BEGIN i := 0; end := LEN(s); WHILE (i < end) & Space(s[i]) DO INC(i) END; WHILE (end > i) & Space(s[end - 1]) DO DEC(end) END
+RETURN Part(s, i, end)
+END Trimmed;
+
+(* Whether the tag, without braces, can have a line of its own: all but values and braces. *)
+PROCEDURE NoOutput(tag: STRING): BOOLEAN;
+VAR t: STRING;
+BEGIN t := Trimmed(tag)
+RETURN Is(tag, 0, "!") OR Is(t, 0, "#") OR Is(t, 0, "/") OR (t = "else")
+END NoOutput;
+
+PROCEDURE Add(at: INTEGER; tag: BOOLEAN; text: STRING);
+BEGIN tokens[count].at := at; tokens[count].tag := tag; tokens[count].text := text; INC(count)
+END Add;
+
+(* Whether what stands at this place of the source. *)
+PROCEDURE Here(at: INTEGER; what: STRING): BOOLEAN;
+VAR i: INTEGER;
+BEGIN i := 0; WHILE (i < LEN(what)) & (at + i < size) & (source[at + i] = what[i]) DO INC(i) END
+RETURN i = LEN(what)
+END Here;
+
+PROCEDURE Blank(at: INTEGER): BOOLEAN;
+RETURN (at >= 0) & (at < size) & ((source[at] = " ") OR (source[at] = "\t"))
+END Blank;
+
+PROCEDURE Cut(s: STRING);
+VAR i, start, end, before, after: INTEGER; tag: STRING;
+BEGIN
+  FOR i := 0 TO count - 1 DO tokens[i].text := "" END; count := 0; start := 0; size := LEN(s); FOR i := 0 TO size - 1 DO source[i] := s[i] END; i := 0;
+  WHILE i < size DO
+    IF Here(i, "{{") THEN
+      end := i + 2; WHILE ~Here(end, "}}") DO INC(end) END;
+      IF Here(i, "{{'{{'}}") THEN end := i + 6 END;
+      tag := Part(s, i + 2, end); INC(end, 2); before := i; after := end;
+      IF NoOutput(tag) THEN
+        WHILE (before > start) & Blank(before - 1) DO DEC(before) END; WHILE Blank(after) DO INC(after) END;
+        IF Here(after, "\r\n") THEN INC(after, 2) ELSIF Here(after, "\n") THEN INC(after) ELSIF after < size THEN after := -1 END;
+        IF (after < 0) OR (before > 0) & (source[before - 1] # "\n") THEN before := i; after := end END
+      END;
+      IF before > start THEN Add(start, FALSE, Part(s, start, before)) END;
+      Add(i, TRUE, tag); i := after; start := i
+    ELSE INC(i) END
+  END;
+  IF i > start THEN Add(start, FALSE, Part(s, start, i)) END
+END Cut;
+
+PROCEDURE Fail(why, where: INTEGER);
+BEGIN IF failure = 0 THEN failure := why; at := where END
+END Fail;
+
+(* The item that a tag names, or NIL. *)
+PROCEDURE Look(name: STRING; depth, where: INTEGER): D.Item;
+VAR s: STRING; optional: BOOLEAN; item: D.Item;
+BEGIN
+  s := Trimmed(name); optional := s[LEN(s) - 1] = "?"; IF optional THEN s := Part(s, 0, LEN(s) - 1) END;
+  WHILE Is(s, 0, "../") DO s := Part(s, 3, LEN(s)); DEC(depth) END;
+  item := D.Find(scopes[depth], s);
+  IF (item = NIL) & ~optional THEN Fail(Missing, where) END
+RETURN item
+END Look;
+
+PROCEDURE Emit(s: STRING);
+BEGIN IF failure = 0 THEN out := out + s END
+END Emit;
+
+(* Up to the tag that ends or splits this block, which it returns. *)
+PROCEDURE Block(depth: INTEGER; live: BOOLEAN): STRING;
+VAR t: Token; tag, end: STRING; item: D.Item; row: D.Row; yes: BOOLEAN; start: INTEGER; none: D.Values;
+BEGIN
+  end := "";
+  WHILE (end = "") & (pos < count) DO
+    t := tokens[pos]; INC(pos); tag := Trimmed(t.text); live := live & (failure = 0); item := NIL;
+    IF ~t.tag THEN IF live THEN Emit(t.text) END
+    ELSIF t.text = "'{{'" THEN IF live THEN Emit("{{") END
+    ELSIF Is(t.text, 0, "!") THEN
+    ELSIF Is(tag, 0, "/") OR (tag = "else") THEN end := tag
+    ELSIF Is(tag, 0, "#if") THEN
+      IF live THEN item := Look(Part(tag, 3, LEN(tag)), depth, t.at) END;
+      yes := (item # NIL) & (item.flag OR (item.text # "") & ~(item.number & (item.text = "0")) OR (item.rows # NIL));
+      IF Block(depth, live & yes) = "else" THEN tag := Block(depth, live & ~yes) END
+    ELSIF Is(tag, 0, "#each") THEN
+      IF live THEN item := Look(Part(tag, 5, LEN(tag)), depth, t.at) END;
+      IF (item # NIL) & (item.kind # D.ListKind) THEN Fail(WrongKind, t.at) END;
+      live := live & (failure = 0); start := pos; row := NIL; IF live & (item # NIL) THEN row := item.rows END; yes := row # NIL;
+      IF ~yes THEN scopes[depth + 1] := none; tag := Block(depth + 1, FALSE) END;
+      WHILE row # NIL DO pos := start; scopes[depth + 1] := row.values; tag := Block(depth + 1, TRUE); row := row.next END;
+      IF tag = "else" THEN tag := Block(depth, live & ~yes) END
+    ELSIF live THEN
+      item := Look(tag, depth, t.at);
+      IF item # NIL THEN
+        IF item.kind # D.TextKind THEN Fail(WrongKind, t.at) ELSIF escape THEN Emit(Escape(item.text)) ELSE Emit(item.text) END
+      END
+    END
+  END
+RETURN end
+END Block;
+
+(* The page. If a name is missing or of the wrong kind it is empty; see failure and at. *)
+PROCEDURE Render*(text: STRING; html: BOOLEAN; values: D.Values): STRING;
+VAR end: STRING; none: D.Values; i: INTEGER;
+BEGIN
+  Cut(text); pos := 0; out := ""; failure := 0; at := -1; escape := html; scopes[0] := values;
+  end := Block(0, TRUE); IF failure # 0 THEN out := "" END; FOR i := 0 TO LEN(scopes) - 1 DO scopes[i] := none END
+RETURN out
+END Render;
+END Model.

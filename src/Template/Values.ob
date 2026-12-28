@@ -1,0 +1,212 @@
+MODULE Template;
+IMPORT Bytes, M := Bytes.Managed, Text, U := Text.UTF8;
+
+CONST
+  KindText = 1; KindFlag = 2; KindList = 3;
+  KindZero = 4;        (* the text 0 from SetInt, which {{#if}} takes for false *)
+  EncodeBlock = 1024;   (* LIMITS.md#blocks-for-copying *)
+
+(* A list is held as its items laid end to end. One item is a four-byte size
+   and its fields. One field is a name size, the name, a kind, a four-byte
+   size and the data. Values therefore hold no pointers and assign freely. *)
+TYPE
+  Field = RECORD
+    name, data: BYTES;
+    kind: INTEGER
+  END;
+  (** The values for a page, or for one item of a list. A new one has none. A copy goes its own way. *)
+  Values* = RECORD
+    field: ARRAY MaxNames OF Field;
+    used, size: INTEGER;
+    status: INTEGER;       (* the first failure, reported by Check and Render *)
+    failed: STRING
+  END;
+
+(* Hand over the only holding, so that + can extend it in place. *)
+PROCEDURE Take(VAR b: BYTES): BYTES;
+VAR result, empty: BYTES;
+BEGIN
+  result := b; b := empty;
+  RETURN result
+END Take;
+
+PROCEDURE Byte(value: INTEGER): BYTES;
+VAR b: ARRAY 1 OF BYTE;
+BEGIN
+  b[0] := value;
+  RETURN BYTES(b)
+END Byte;
+
+PROCEDURE Word(value: INTEGER): BYTES;
+VAR b: ARRAY 4 OF BYTE; i: INTEGER;   (* LIMITS.md#layout-of-the-data *)
+BEGIN
+  FOR i := 3 TO 0 BY -1 DO b[i] := value MOD 256; value := value DIV 256 END;
+  RETURN BYTES(b)
+END Word;
+
+PROCEDURE WordAt(b: BYTES; at: INTEGER): INTEGER;
+BEGIN
+  RETURN ((b[at] * 256 + b[at + 1]) * 256 + b[at + 2]) * 256 + b[at + 3]
+END WordAt;
+
+(* The UTF-8 form of s, or FALSE when it needs more than limit bytes. *)
+PROCEDURE Encode(s: STRING; limit: INTEGER; VAR data: BYTES): BOOLEAN;
+VAR block: ARRAY EncodeBlock OF BYTE; result, part: BYTES;
+    i, pos, status: INTEGER; ok: BOOLEAN;
+BEGIN
+  i := 0; pos := 0; ok := LEN(s) <= limit;
+  WHILE ok & (i < LEN(s)) DO
+    status := U.Encode(block, pos, ORD(s[i])); ASSERT(status = U.Ok); INC(i);
+    IF (pos > EncodeBlock - 4) OR (i = LEN(s)) THEN
+      ok := pos <= limit - LEN(result);
+      IF ok THEN
+        ASSERT(M.Freeze(block, pos, part) = M.Ok);
+        result := Take(result) + part; pos := 0
+      END
+    END
+  END;
+  IF ok THEN data := result END;
+  RETURN ok
+END Encode;
+
+PROCEDURE IsLetter(c: CHAR): BOOLEAN;
+BEGIN
+  RETURN (c >= "a") & (c <= "z") OR (c >= "A") & (c <= "Z")
+END IsLetter;
+
+PROCEDURE IsDigit(c: CHAR): BOOLEAN;
+BEGIN
+  RETURN (c >= "0") & (c <= "9")
+END IsDigit;
+
+PROCEDURE NameStart(c: CHAR): BOOLEAN;
+BEGIN
+  RETURN IsLetter(c) OR (c = "_")
+END NameStart;
+
+PROCEDURE NamePart(c: CHAR): BOOLEAN;
+BEGIN
+  RETURN NameStart(c) OR IsDigit(c) OR (c = "-")
+END NamePart;
+
+PROCEDURE ValidName(name: STRING): BOOLEAN;
+VAR i: INTEGER; ok: BOOLEAN;
+BEGIN
+  ok := (LEN(name) > 0) & (LEN(name) <= MaxNameLength) & (name # "else");
+  IF ok THEN ok := NameStart(name[0]) END;
+  i := 1;
+  WHILE ok & (i < LEN(name)) DO ok := NamePart(name[i]); INC(i) END;
+  RETURN ok
+END ValidName;
+
+(** Forgets all values and any failure, so that you can use the variable for the next item. *)
+PROCEDURE Reset*(VAR values: Values);
+VAR empty: Values;
+BEGIN
+  values := empty
+END Reset;
+
+PROCEDURE Fail(VAR values: Values; status: INTEGER; name: STRING);
+BEGIN
+  IF values.status = Ok THEN values.status := status; values.failed := name END
+END Fail;
+
+(** The first failure of `Set` and its sisters since `Reset`: Ok, InvalidName, TooManyNames, TooLarge or NoList. `name` is the
+    name concerned, and unchanged on Ok. `Render` and `Open` give the same status, so you need this call only to know the name. *)
+PROCEDURE Check*(values: Values; VAR name: STRING): INTEGER;
+BEGIN
+  IF values.status # Ok THEN name := values.failed END;
+  RETURN values.status
+END Check;
+
+PROCEDURE FindField(values: Values; name: BYTES): INTEGER;
+VAR i: INTEGER;
+BEGIN
+  i := 0;
+  WHILE (i < values.used) & (values.field[i].name # name) DO INC(i) END;
+  IF i = values.used THEN i := -1 END;
+  RETURN i
+END FindField;
+
+PROCEDURE Put(VAR values: Values; name: STRING; kind: INTEGER; data: BYTES);
+VAR key: BYTES; i, size: INTEGER;
+BEGIN
+  IF ~ValidName(name) OR ~Encode(name, MaxNameLength, key) THEN Fail(values, InvalidName, name)
+  ELSE
+    i := FindField(values, key); size := values.size;
+    IF i >= 0 THEN size := size - LEN(values.field[i].data) - LEN(key) END;
+    IF (i < 0) & (values.used = MaxNames) THEN Fail(values, TooManyNames, name)
+    ELSIF LEN(data) + LEN(key) > MaxData - size THEN Fail(values, TooLarge, name)
+    ELSE
+      IF i < 0 THEN i := values.used; INC(values.used) END;
+      values.field[i].name := key;
+      values.field[i].kind := kind;
+      values.field[i].data := data;
+      values.size := size + LEN(data) + LEN(key)
+    END
+  END
+END Put;
+
+(** Sets a text. If the name has a value already, this one takes its place. A failure is kept for `Check` and `Render`. *)
+PROCEDURE Set*(VAR values: Values; name, text: STRING);
+VAR data: BYTES;
+BEGIN
+  IF Encode(text, MaxData, data) THEN Put(values, name, KindText, data)
+  ELSE Fail(values, TooLarge, name)
+  END
+END Set;
+
+(** Sets a whole number, which the page shows in decimal. For {{#if}} the number 0 is false and every other is true. The text "0"
+    from `Set` is true, as every text that is not empty. A failure is kept as with `Set`. *)
+PROCEDURE SetInt*(VAR values: Values; name: STRING; number: INTEGER);
+BEGIN
+  IF number = 0 THEN Put(values, name, KindZero, Byte(ORD("0"))) ELSE Set(values, name, Text.FromInt(number)) END
+END SetInt;
+
+(** Sets TRUE or FALSE for {{#if}}. A flag cannot be shown as text. A failure is kept as with `Set`. *)
+PROCEDURE SetFlag*(VAR values: Values; name: STRING; flag: BOOLEAN);
+VAR none: BYTES;
+BEGIN
+  IF flag THEN Put(values, name, KindFlag, Byte(1)) ELSE Put(values, name, KindFlag, none) END
+END SetFlag;
+
+(** Sets an empty list for {{#each}}. Call it also if no item follows, or the page has a missing value. A list that is there
+    becomes empty. A failure is kept as with `Set`. *)
+PROCEDURE SetList*(VAR values: Values; name: STRING);
+VAR none: BYTES;
+BEGIN
+  Put(values, name, KindList, none)
+END SetList;
+
+PROCEDURE Flatten(item: Values): BYTES;
+VAR result: BYTES; i: INTEGER;
+BEGIN
+  FOR i := 0 TO item.used - 1 DO
+    result := Take(result) + Byte(LEN(item.field[i].name)) + item.field[i].name
+              + Byte(item.field[i].kind) + Word(LEN(item.field[i].data)) + item.field[i].data
+  END;
+  RETURN result
+END Flatten;
+
+(** Adds an item to a list that `SetList` began. It is copied, so you can `Reset` the variable and use it for the next one. A
+    failure is kept as with `Set`, also one that `item` brings along. *)
+PROCEDURE Add*(VAR values: Values; name: STRING; item: Values);
+VAR key, row: BYTES; i: INTEGER;
+BEGIN
+  IF item.status # Ok THEN Fail(values, item.status, item.failed)
+  ELSIF ~ValidName(name) OR ~Encode(name, MaxNameLength, key) THEN Fail(values, InvalidName, name)
+  ELSE
+    i := FindField(values, key);
+    IF i < 0 THEN Fail(values, NoList, name)
+    ELSIF values.field[i].kind # KindList THEN Fail(values, NoList, name)
+    ELSE
+      row := Flatten(item);
+      IF LEN(row) + 4 > MaxData - values.size THEN Fail(values, TooLarge, name)
+      ELSE
+        values.field[i].data := Take(values.field[i].data) + Word(LEN(row)) + row;
+        values.size := values.size + LEN(row) + 4
+      END
+    END
+  END
+END Add;
+END Template.

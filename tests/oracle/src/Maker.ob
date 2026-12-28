@@ -1,0 +1,236 @@
+MODULE Maker;
+(* Templates and values made from a seed: some that use all of the language, and
+   pages of awkward HTML with values in any place. *)
+IMPORT D := Data, Random, Text;
+
+CONST MostValues* = 90;
+  Junk = 0; Attr = 1; Tag = 2; Route = 3; Inside = 4;
+  Names = "a¦p¦div¦img¦script¦style¦title¦textarea¦svg¦math¦g¦path¦select¦option¦noscript¦iframe¦template¦table¦td¦form¦input¦link¦meta¦base¦object¦xmp¦foreignObject¦desc¦button¦br¦b¦plaintext¦noframes¦annotation-xml¦mtext¦mi¦use";
+  Attributes = "title¦href¦src¦class¦id¦value¦alt¦style¦onclick¦ONLOAD¦srcset¦srcdoc¦action¦formaction¦data-x¦data-on-click¦data-href¦xlink:href¦content¦http-equiv¦rel¦name¦type¦@click¦x-on:y¦background¦poster¦to¦aria-label¦encoding";
+  Words = "x¦ ¦text ¦&¦&amp;¦&#58¦&#58;¦&colon;¦&#106;¦&Tab;¦javascript:¦java¦http:¦https://h/¦/¦//¦?q=¦#¦:¦data:¦\n¦\t¦-¦--¦!¦=¦>¦<¦\"¦'¦`¦script¦</¦<!--¦-->¦--!>¦<!-->¦<!--->¦<!¦<?¦<![CDATA[¦]]>¦</script¦</title¦<script¦</style>¦</noscript>¦\u{b}¦\u{c}¦\r¦?¦&#63;¦&#x003F¦&quest;¦&num;¦&#035;¦tel:¦te¦refresh¦canonical¦stylesheet¦/>¦\u{212a}¦\u{a0}¦&copy";
+  Hostile = "tel¦l:5¦tel:5¦a&b=c#?d¦100% é+/\n%2F¦\"><script>alert(1)</script>¦'><img src=x onerror=alert(1)>¦javascript:alert(1)¦JaVa\tScRiPt:alert(1)¦\u{1} javascript:x¦data:text/html,x¦\" onclick=\"alert(1)¦' onclick='alert(1)¦</title><script>x</script>¦</textarea><b>¦</script><b>¦</style><b>¦-->¦--!><b>¦]]><b>¦</noscript><b>¦java¦script:alert(1)¦:alert(1)¦http://h/?a=1&b=\"2\"¦/rel?x=<y>¦mailto:a@b¦&#106;avascript:x¦&quot;¦&lt;b&gt;¦&¦;¦=¦`onload=x`¦ onload=x ¦//h¦\\h¦@h¦www.example.org:80/x¦vbscript:x¦{{a}}¦<¦>¦\"¦'¦/¦#¦x¦\\¦\u{b}¦\u{a0}javascript:x¦</svg><b>¦<![CDATA[¦<!--¦é𝄞¦amp;¦#58;¦lt¦58";
+  Slashes = "¦¦¦/¦/¦\\¦//¦\\\\¦/\\¦///¦.¦..¦/.¦./¦ ¦ /¦\t¦\t/¦\n¦/\r/¦h¦h¦h¦/h¦\\h¦//h¦@h¦@h@h¦/@h¦.h¦?¦#¦:80¦https:¦https://h";     (* For links whose host depends on them *)
+  Texts = "¦x¦A&B¦<i>\"'¦é€𝄞¦{{a}}¦\n¦&amp;";
+
+TYPE
+  Maker* = RECORD r: Random.State; slots, level: INTEGER; empty: ARRAY MostValues + 1 OF BOOLEAN END;
+  Table = RECORD count: INTEGER; item: ARRAY 80 OF STRING END;                (* One of the lists above, in parts. *)
+
+VAR names, attributes, words, hostile, slashes: Table;
+
+PROCEDURE Split(list: STRING; VAR t: Table);
+VAR rest, tail: STRING;
+BEGIN
+  t.count := 0; rest := list; WHILE Text.Cut(rest, "¦", t.item[t.count], tail) DO INC(t.count); rest := tail END;
+  t.item[t.count] := rest; INC(t.count)
+END Split;
+
+PROCEDURE Start*(VAR m: Maker; seed: INTEGER);
+BEGIN Random.Seed(m.r, seed); Split(Names, names); Split(Attributes, attributes); Split(Words, words); Split(Hostile, hostile); Split(Slashes, slashes)
+END Start;
+
+PROCEDURE Below(VAR m: Maker; n: INTEGER): INTEGER;
+VAR x: INTEGER;
+BEGIN ASSERT(Random.Below(m.r, n, x))
+RETURN x
+END Below;
+
+(* TRUE in so many of a hundred. *)
+PROCEDURE Often(VAR m: Maker; percent: INTEGER): BOOLEAN;
+RETURN Below(m, 100) < percent
+END Often;
+
+PROCEDURE Pick(VAR m: Maker; list: STRING): STRING;
+VAR n, i: INTEGER; rest, part, tail: STRING;
+BEGIN
+  n := 1; FOR i := 0 TO LEN(list) - 1 DO INC(n, ORD(list[i] = "¦")) END;
+  n := Below(m, n); rest := list; WHILE n > 0 DO ASSERT(Text.Cut(rest, "¦", part, tail)); rest := tail; DEC(n) END;
+  IF Text.Cut(rest, "¦", part, tail) THEN rest := part END
+RETURN rest
+END Pick;
+
+PROCEDURE One(VAR m: Maker; VAR t: Table): STRING;
+RETURN t.item[Below(m, t.count)]
+END One;
+
+(* ---- The language ---- *)
+
+PROCEDURE Row(VAR m: Maker; depth: INTEGER; VAR v: D.Values);
+VAR rest, name, tail: STRING; n, count: INTEGER; row: D.Values;
+BEGIN
+  D.Reset(v); rest := "a,b,long-name_1,"; WHILE Text.Cut(rest, ",", name, tail) DO IF Often(m, 15) THEN D.SetInt(v, name, Below(m, 3)) ELSIF Often(m, 85) THEN D.Set(v, name, Pick(m, Texts)) END; rest := tail END;
+  IF Often(m, 80) THEN D.SetFlag(v, "flag", Often(m, 50)) END;
+  IF (depth < 3) & Often(m, 90) THEN D.SetList(v, "rows"); count := Below(m, 4); FOR n := 1 TO count DO Row(m, depth + 1, row); D.Add(v, "rows", row) END END
+END Row;
+
+PROCEDURE Up(VAR m: Maker; levels: INTEGER): STRING;
+VAR s: STRING;
+BEGIN WHILE levels > 0 DO s := s + "../"; DEC(levels) END
+RETURN s
+END Up;
+
+PROCEDURE Body(VAR m: Maker; level, depth: INTEGER): STRING;
+VAR s, name, line, indent: STRING; n, k, count: INTEGER;
+BEGIN
+  count := Below(m, 6); FOR n := 1 TO count DO
+    k := Below(m, 100); line := Pick(m, "¦¦\n¦ \n¦\r\n"); indent := Pick(m, "¦  ¦\t");
+    IF k < 35 THEN s := s + Pick(m, "t¦é ¦\n¦ x\n¦{ ¦}} ¦𝄞¦{.¦  ")
+    ELSIF k < 55 THEN
+      name := ""; IF Often(m, 30) THEN name := Up(m, Below(m, level + 1)) END;
+      IF Often(m, 98) THEN name := name + Pick(m, "a¦b¦long-name_1") ELSE name := name + Pick(m, "gone¦flag¦rows") END;
+      s := s + ("{{" + Pick(m, "¦ ") + name + Pick(m, "¦?¦?") + Pick(m, "¦ ") + "}}")
+    ELSIF k < 60 THEN s := s + (indent + "{{! c " + Pick(m, "¦\n¦#if¦{{x") + "}}" + line)
+    ELSIF k < 63 THEN s := s + "{{'{{'}}"
+    ELSIF depth < 4 THEN
+      IF k < 80 THEN
+        name := ""; IF (level > 0) & Often(m, 20) THEN name := "../" END; name := name + "rows" + Pick(m, "?¦?¦"); IF Often(m, 1) THEN name := "a?" END;
+        s := s + (indent + "{{#each " + name + "}}" + line + Body(m, level + 1, depth + 1))
+      ELSE s := s + (indent + "{{#if " + Pick(m, "flag¦a¦rows") + "?}}" + line + Body(m, level, depth + 1)) END;
+      IF Often(m, 50) THEN s := s + (indent + "{{else}}" + line + Body(m, level, depth + 1)) END;
+      IF k < 80 THEN s := s + (indent + "{{/each}}" + line) ELSE s := s + (indent + "{{/if}}" + line) END
+    END
+  END
+RETURN s
+END Body;
+
+PROCEDURE Language*(VAR m: Maker; VAR source: STRING; VAR v: D.Values);
+BEGIN source := Body(m, 0, 0); Row(m, 0, v)
+END Language;
+
+(* ---- Pages ---- *)
+
+(* A page is wanted with the same flags for harmless and hostile values. Its values
+   are v1, v2 and so on. *)
+PROCEDURE Slot(VAR m: Maker): STRING;
+BEGIN INC(m.slots); IF m.slots <= MostValues THEN m.empty[m.slots] := FALSE END
+RETURN "{{" + Up(m, m.level) + "v" + Text.FromInt(m.slots) + "}}"
+END Slot;
+
+(* An empty value beside a block of an address. Judge does not see where a block was, and for a host it is the end of a piece of
+   text. Links looks at blocks alone. *)
+PROCEDURE Edge(VAR m: Maker; what: INTEGER): STRING;
+VAR s: STRING;
+BEGIN IF (what = Route) OR (what = Junk) THEN s := Slot(m); IF m.slots <= MostValues THEN m.empty[m.slots] := TRUE END END
+RETURN s
+END Edge;
+
+PROCEDURE Digit(VAR m: Maker): STRING;
+RETURN Text.FromInt(Below(m, 3))
+END Digit;
+
+(* A part of a page, perhaps inside a block. *)
+PROCEDURE Part(VAR m: Maker; what, depth: INTEGER): STRING;
+VAR s: STRING; k: INTEGER;
+
+  (* Pieces of an address, whose blocks may or may not write the question mark. *)
+  PROCEDURE Address(VAR m: Maker; depth: INTEGER): STRING;
+  VAR s: STRING; n, count: INTEGER;
+  BEGIN
+    count := Below(m, 4); FOR n := 1 TO count DO
+      CASE Below(m, 7) OF
+        0, 1: s := s + Slot(m) | 2: s := s + "?" | 3: s := s + "#" | 4: s := s + "&#63;" | 5: s := s + "b"
+      | 6: IF depth < 3 THEN s := s + Part(m, Route, depth + 1) ELSE s := s + "c" END
+      END
+    END
+  RETURN s
+  END Address;
+
+  PROCEDURE Value(VAR m: Maker; depth: INTEGER): STRING;
+  VAR s: STRING; n, k, count: INTEGER;
+  BEGIN
+    k := Below(m, 100);
+    IF k < 15 THEN s := Pick(m, "/¦¦a"); count := Below(m, 3); FOR n := 0 TO count DO s := s + Part(m, Route, depth) END
+    ELSIF k < 30 THEN s := Slot(m)
+    ELSIF k < 40 THEN s := Slot(m); s := s + Pick(m, "¦:¦&amp;b=¦/¦&#58;¦&#58¦&b="); s := s + Slot(m)
+    ELSE count := Below(m, 4); FOR n := 1 TO count DO s := s + Part(m, Junk, depth) END END
+  RETURN s
+  END Value;
+
+  PROCEDURE OneAttribute(VAR m: Maker; depth: INTEGER): STRING;
+  VAR s, quote, value, without: STRING;
+  BEGIN
+    IF Often(m, 95) THEN s := One(m, attributes) ELSE s := Slot(m) END;
+    IF ~Often(m, 10) THEN
+      IF Often(m, 93) THEN quote := Pick(m, "\"¦\"¦'") END;
+      value := Value(m, depth); IF (quote # "") & Often(m, 90) THEN ASSERT(Text.Replace(value, quote, "", without)); value := without END;
+      s := s + (Pick(m, "=¦=¦=¦ = ¦=\n") + quote + value); IF Often(m, 97) THEN s := s + quote END
+    END
+  RETURN s
+  END OneAttribute;
+
+  PROCEDURE OneTag(VAR m: Maker; depth: INTEGER): STRING;
+  VAR s, name: STRING; n, k: INTEGER;
+  BEGIN
+    name := One(m, names); IF Often(m, 10) THEN name := Text.UpperASCII(name) END;
+    IF Often(m, 98) THEN s := "<" + name ELSE s := "<" + Slot(m) END;
+    CASE Below(m, 5) OF 0: n := 0 | 1, 2: n := 1 | 3: n := 2 | 4: n := 3 END;
+    WHILE n > 0 DO s := s + Pick(m, " ¦ ¦ ¦\n¦/¦¦\u{c}"); s := s + Part(m, Attr, depth); DEC(n) END;
+    s := s + Pick(m, ">¦>¦>¦>¦>¦/>¦ >¦"); IF depth < 3 THEN s := s + Part(m, Inside, depth + 1) END; k := Below(m, 15);
+    IF k < 12 THEN s := s + ("</" + name + ">") ELSIF k = 12 THEN s := s + ("</" + name + " >")
+    ELSIF k = 13 THEN s := s + ("</" + name + " x=\""); IF Often(m, 10) THEN s := s + Slot(m) END; s := s + "\">" END
+  RETURN s
+  END OneTag;
+
+  PROCEDURE Contents(VAR m: Maker; depth: INTEGER): STRING;
+  VAR s: STRING; n, k, count: INTEGER;
+  BEGIN
+    count := Below(m, 4); FOR n := 1 TO count DO
+      k := Below(m, 100);
+      IF k < 30 THEN s := s + Slot(m) ELSIF k < 55 THEN s := s + Part(m, Junk, depth) ELSIF depth < 4 THEN s := s + Part(m, Tag, depth) END
+    END
+  RETURN s
+  END Contents;
+
+  PROCEDURE Piece(VAR m: Maker; what, depth: INTEGER): STRING;
+  VAR s: STRING;
+  BEGIN
+    CASE what OF
+      Junk: IF Often(m, 67) THEN s := One(m, words) ELSE s := Slot(m) END
+    | Attr: s := OneAttribute(m, depth) | Tag: s := OneTag(m, depth) | Route: s := Address(m, depth) | Inside: s := Contents(m, depth)
+    END
+  RETURN s
+  END Piece;
+
+BEGIN
+  k := Below(m, 100);
+  IF (what = Route) & (k < 60) THEN
+    CASE k DIV 12 OF
+      0: s := Edge(m, what); s := s + "{{#if " + Up(m, m.level) + "f" + Digit(m) + "}}?p="; s := s + Slot(m) + "{{/if}}"
+    | 1: s := Edge(m, what); s := s + "{{#each " + Up(m, m.level) + "r" + Digit(m) + "}}?a="; INC(m.level); s := s + Slot(m) + "{{/each}}"; DEC(m.level)
+    | 2: s := Slot(m) | 3: s := "?a=" | 4: s := "/"
+    END
+  ELSE
+    IF (what = Inside) OR (depth > 2) THEN k := 0 ELSE k := Below(m, 100) END;
+    IF k < 75 THEN s := Piece(m, what, depth)
+    ELSIF k < 93 THEN
+      s := Edge(m, what); s := s + "{{#if " + Up(m, m.level) + "f" + Digit(m) + "}}"; s := s + Piece(m, what, depth + 1); s := s + Edge(m, what);
+      IF k < 85 THEN s := s + "{{else}}"; s := s + Piece(m, what, depth + 1); s := s + Edge(m, what) END; s := s + "{{/if}}"
+    ELSE
+      s := Edge(m, what); s := s + "{{#each " + Up(m, m.level) + "r" + Digit(m) + "}}"; INC(m.level); s := s + Piece(m, what, depth + 1);
+      s := s + Edge(m, what) + "{{/each}}"; DEC(m.level)
+    END
+  END
+RETURN s
+END Part;
+
+(* The source, how many values it has, and their hostile texts, flags and lists. *)
+PROCEDURE Page*(VAR m: Maker; VAR source: STRING; VAR slots: INTEGER; VAR text: ARRAY OF STRING; VAR flags: D.Values);
+VAR i, n, count: INTEGER; none: D.Values; paths: BOOLEAN;
+BEGIN
+  paths := Often(m, 30);
+  REPEAT
+    (* Many pages begin with a link, since few others have an address with a value in it. *)
+    m.slots := 0; m.level := 0; source := "";
+    IF paths THEN
+      source := "<a href=\"" + Pick(m, "¦¦/¦/¦/¦\\¦//¦https:¦https://¦https://h"); count := 2 + Below(m, 3);
+      FOR n := 1 TO count DO source := source + Slot(m); source := source + Pick(m, "/¦/¦¦\\¦//¦.¦ ¦\t¦@¦h") END; source := source + "\">x</a>"
+    ELSIF Often(m, 40) THEN source := "<a href=\"" + (Pick(m, "¦¦java¦/¦/\t¦https://h¦?a=") + Slot(m)) + (Pick(m, "¦:¦/¦b") + "\">x</a>") END;
+    source := source + Part(m, Inside, 0)
+  UNTIL (m.slots > 0) & (m.slots <= MostValues);
+  slots := m.slots; D.Reset(flags); FOR i := 1 TO slots DO IF m.empty[i] THEN text[i] := "" ELSIF paths THEN text[i] := One(m, slashes) ELSE text[i] := One(m, hostile) END END;
+  FOR i := 0 TO 2 DO
+    D.SetFlag(flags, "f" + Text.FromInt(i), Often(m, 50)); D.SetList(flags, "r" + Text.FromInt(i));
+    count := Below(m, 3); FOR n := 1 TO count DO D.Add(flags, "r" + Text.FromInt(i), none) END
+  END
+END Page;
+END Maker.

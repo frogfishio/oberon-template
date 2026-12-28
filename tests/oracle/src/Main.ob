@@ -1,0 +1,100 @@
+MODULE Main;
+(* Compares @oberon/template with stored results (Cases) and with a second renderer
+   (Model), on templates made from a seed (Maker). Pages that it accepts are rendered
+   with harmless and with hostile values, and read by an HTML reader (Markup), to see
+   that no value left its place (Judge). With a seed and a count as arguments it does
+   that for as many templates, pages and links: main 7 20000. Links looks at addresses alone. *)
+IMPORT T := Template, D := Data, Model, Maker, Markup, Judge, Cases, Links, Random, Console := IO.Console, Process, Text;
+
+PROCEDURE Fill(values: D.Values; VAR v: T.Values);
+VAR i: D.Item; row: D.Row; item: T.Values; n, bad: INTEGER;
+BEGIN
+  T.Reset(v); i := values.first;
+  WHILE i # NIL DO
+    CASE i.kind OF
+      D.TextKind: IF i.number THEN ASSERT(Text.ParseInt(i.text, n, bad) = 0); T.SetInt(v, i.name, n) ELSE T.Set(v, i.name, i.text) END
+    | D.FlagKind: T.SetFlag(v, i.name, i.flag)
+    | D.ListKind: T.SetList(v, i.name); row := i.rows; WHILE row # NIL DO Fill(row.values, item); T.Add(v, i.name, item); row := row.next END
+    END;
+    i := i.next
+  END
+END Fill;
+
+PROCEDURE Rendered(source: STRING; html: BOOLEAN; values: D.Values; VAR text: STRING; VAR at: INTEGER): INTEGER;
+VAR page: T.Template; v: T.Values; status: INTEGER;
+BEGIN
+  text := ""; IF html THEN status := T.Compile(source, page, at) ELSE status := T.CompilePlainText(source, page, at) END;
+  IF status = T.Ok THEN Fill(values, v); status := T.Render(page, v, text, at) END
+RETURN status
+END Rendered;
+
+PROCEDURE Complain(source, want, got: STRING);
+BEGIN IF want # got THEN ASSERT(Console.ErrorLine(source + "\n--- want " + want + "\n--- got " + got) = 0) END
+END Complain;
+
+PROCEDURE Stored(source: STRING; html: BOOLEAN; values: D.Values; text: STRING);
+VAR got: STRING; at: INTEGER;
+BEGIN
+  ASSERT(Rendered(source, html, values, got, at) = T.Ok); Complain(source, text, got); ASSERT((got = text) & (at = -1));
+  IF Text.StartsWith(values.first.name, "v") THEN                (* A page with hostile values. *)
+    ASSERT(Rendered(source, FALSE, values, got, at) = T.Ok); ASSERT(Model.Render(source, FALSE, values) = got)
+  ELSE got := Model.Render(source, html, values); Complain(source, text, got); ASSERT((text = got) & (Model.failure = 0)) END;
+  D.FreeAll
+END Stored;
+
+PROCEDURE Languages(VAR m: Maker.Maker; count: INTEGER);
+VAR i, at, status, good: INTEGER; source, got, want: STRING; v: D.Values; html: BOOLEAN;
+BEGIN
+  good := 0;
+  FOR i := 1 TO count DO
+    Maker.Language(m, source, v); html := ODD(i); want := Model.Render(source, html, v); status := Rendered(source, html, v, got, at);
+    Complain(source, want, got); ASSERT(want = got); ASSERT(Model.at = at);
+    CASE Model.failure OF 0: ASSERT(status = T.Ok); INC(good) | Model.Missing: ASSERT(status = T.MissingValue) | Model.WrongKind: ASSERT(status = T.WrongKind) END;
+    D.FreeAll
+  END;
+  ASSERT((count < 100) OR (good > count DIV 2) & (good < count));
+  ASSERT(Console.PrintLine(Text.FromInt(count) + " templates, " + Text.FromInt(good) + " rendered, are the same") = 0)
+END Languages;
+
+PROCEDURE Pages(VAR m: Maker.Maker; count: INTEGER);
+VAR i, k, how, at, slots, accepted, compared, changed, status: INTEGER; source, page, marked, hostile, want, why: STRING; flags, marks, values: D.Values;
+    text, own: ARRAY Maker.MostValues + 1 OF STRING;
+BEGIN
+  accepted := 0; compared := 0; changed := 0; FOR k := 1 TO Maker.MostValues DO own[k] := "Zv" + Text.FromInt(k) + "Z" END;
+  FOR i := 1 TO count DO
+    Maker.Page(m, source, slots, text, flags); marks := flags; values := flags;
+    (* The flags are shared, so these stand in front of them. *)
+    FOR k := slots TO 1 BY -1 DO D.Front(marks, "v" + Text.FromInt(k), "Zv" + Text.FromInt(k) + "Z"); D.Front(values, "v" + Text.FromInt(k), text[k]) END;
+    IF Rendered(source, TRUE, marks, page, at) = T.Ok THEN
+      INC(accepted); marked := Model.Render(source, TRUE, marks); ASSERT(Model.failure = 0);
+      want := Judge.Expected(marked, own); Complain(source, want, page); ASSERT(page = want);
+      status := Rendered(source, TRUE, values, hostile, at); ASSERT(status = T.Ok);
+      IF status = T.Ok THEN
+        INC(compared); want := Judge.Expected(marked, text); INC(changed, Judge.changed); Complain(source, want, hostile); ASSERT(hostile = want);
+        FOR how := Markup.Simple TO Markup.Scripting DO
+          why := Judge.Compare(marked, hostile, how, text);
+          IF why # "" THEN Complain(source + "\n--- " + why + ", way " + Text.FromInt(how), page, hostile + "") END; ASSERT(why = "")
+        END
+      END
+    END;
+    D.FreeAll
+  END;
+  ASSERT(Console.PrintLine(Text.FromInt(count) + " pages, " + Text.FromInt(accepted) + " accepted, and in " + Text.FromInt(compared) + " with hostile values each stayed in its place, with " + Text.FromInt(changed) + " links changed") = 0);
+  ASSERT((count < 200) OR (compared > count DIV 10) & (changed > count DIV 400))
+END Pages;
+
+PROCEDURE Argument(i, default: INTEGER): INTEGER;
+VAR s: STRING; bad: INTEGER;
+BEGIN IF Process.Argument(i, s) = Process.Ok THEN ASSERT(Text.ParseInt(s, default, bad) = 0) END
+RETURN default
+END Argument;
+
+PROCEDURE main(): INTEGER;
+VAR m: Maker.Maker; r: Random.State;
+BEGIN
+  IF Argument(1, 0) = 0 THEN Cases.All(Stored) END;
+  Maker.Start(m, Argument(0, 20261227)); Languages(m, Argument(1, 1000)); Pages(m, Argument(1, 2000));
+  Random.Seed(r, Argument(0, 20261227)); Links.All(r, Argument(1, 5000))
+RETURN 0
+END main;
+END Main.

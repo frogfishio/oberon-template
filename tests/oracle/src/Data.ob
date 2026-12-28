@@ -1,0 +1,79 @@
+MODULE Data;
+(* A set of values as a plain list: texts, flags, and lists of further sets. *)
+
+IMPORT Text;
+
+CONST TextKind* = 1; FlagKind* = 2; ListKind* = 3;
+
+TYPE
+  Item* = POINTER TO ItemDesc;
+  Row* = POINTER TO RowDesc;
+  Values* = RECORD first*: Item END;
+  ItemDesc = RECORD name*, text*: STRING; kind*: INTEGER; flag*, number*: BOOLEAN; rows*: Row; next*, older: Item END;
+  RowDesc = RECORD values*: Values; next*, older: Row END;
+
+VAR items: Item; rows: Row;                                  (* The newest of all that there are *)
+
+(* Every set that was made until now is gone. *)
+PROCEDURE FreeAll*;
+VAR i: Item; r: Row;
+BEGIN
+  WHILE items # NIL DO i := items; items := i.older; FREE(i) END;
+  WHILE rows # NIL DO r := rows; rows := r.older; FREE(r) END
+END FreeAll;
+
+PROCEDURE Reset*(VAR v: Values);
+BEGIN v.first := NIL
+END Reset;
+
+PROCEDURE Find*(v: Values; name: STRING): Item;
+VAR i: Item;
+BEGIN i := v.first; WHILE (i # NIL) & (i.name # name) DO i := i.next END
+RETURN i
+END Find;
+
+PROCEDURE New(name, text: STRING; kind: INTEGER): Item;
+VAR i: Item;
+BEGIN NEW(i); i.name := name; i.text := text; i.kind := kind; i.older := items; items := i
+RETURN i
+END New;
+
+PROCEDURE Append(VAR v: Values; i: Item);
+VAR last: Item;
+BEGIN
+  ASSERT(Find(v, i.name) = NIL);
+  IF v.first = NIL THEN v.first := i ELSE last := v.first; WHILE last.next # NIL DO last := last.next END; last.next := i END
+END Append;
+
+PROCEDURE Set*(VAR v: Values; name, text: STRING);
+BEGIN Append(v, New(name, text, TextKind))
+END Set;
+
+(* A number, which is a text that is false when it is 0. *)
+PROCEDURE SetInt*(VAR v: Values; name: STRING; n: INTEGER);
+VAR i: Item;
+BEGIN i := New(name, Text.FromInt(n), TextKind); i.number := TRUE; Append(v, i)
+END SetInt;
+
+PROCEDURE SetFlag*(VAR v: Values; name: STRING; flag: BOOLEAN);
+VAR i: Item;
+BEGIN i := New(name, "", FlagKind); i.flag := flag; Append(v, i)
+END SetFlag;
+
+PROCEDURE SetList*(VAR v: Values; name: STRING);
+BEGIN Append(v, New(name, "", ListKind))
+END SetList;
+
+PROCEDURE Add*(VAR v: Values; name: STRING; values: Values);
+VAR i: Item; row, last: Row;
+BEGIN
+  i := Find(v, name); NEW(row); row.values := values; row.older := rows; rows := row;
+  IF i.rows = NIL THEN i.rows := row ELSE last := i.rows; WHILE last.next # NIL DO last := last.next END; last.next := row END
+END Add;
+
+(* Put a text before all others. v can share those with another set. *)
+PROCEDURE Front*(VAR v: Values; name, text: STRING);
+VAR i: Item;
+BEGIN i := New(name, text, TextKind); i.next := v.first; v.first := i
+END Front;
+END Data.

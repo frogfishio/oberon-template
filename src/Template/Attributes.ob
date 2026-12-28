@@ -1,0 +1,69 @@
+MODULE Template;
+IMPORT Text;
+
+(* Which attributes may hold a value. Anything not listed is refused, so an
+   attribute this library has never heard of cannot become a hole. *)
+CONST
+  AttrRefused = 0; AttrPlain = 1; AttrUrl = 2;
+  AttrQuery = 3;    (* a value in a URL after the template's own "?" or "#" *)
+
+  UrlNames = " action background cite formaction href longdesc poster src xlink:href ";
+
+  PlainNames = " abbr accept align alt autocomplete border class color cols colspan content coords datetime dir download enctype for form height high hreflang id inputmode itemprop kind label lang list low max maxlength method min minlength name nonce optimum pattern placeholder property rel role rows rowspan scope shape size span start step summary tabindex target title type valign value width wrap cx cy d dx dy font-size offset opacity points r rx ry stroke-width text-anchor transform viewbox x x1 x2 y y1 y2 ";
+
+  (* Elements whose attributes can load or run code. *)
+  GuardedTags = " animate animatemotion animatetransform applet base embed frame iframe link meta object param script set style use ";
+
+  RawTags = " iframe noembed noframes script style textarea title xmp ";
+
+  VoidTags = " area base br col embed hr img input link meta param source track wbr ";
+
+  SafeRels = " alternate author canonical help icon license next prev ";
+
+(* Is word one of the words of list? No word may contain a space. *)
+PROCEDURE Listed(list, word: STRING): BOOLEAN;
+BEGIN
+  RETURN (LEN(word) > 0) & ~Text.Contains(word, " ") & Text.Contains(list, " " + word + " ")
+END Listed;
+
+PROCEDURE Simple(name: STRING): BOOLEAN;
+VAR i: INTEGER; ok: BOOLEAN;
+BEGIN
+  i := 0; ok := TRUE;
+  WHILE ok & (i < LEN(name)) DO ok := NamePart(name[i]); INC(i) END;
+  RETURN ok
+END Simple;
+
+(* data-* is inert to a browser, but scripts give some of these names the
+   meaning of the bare attribute, and some frameworks run them. *)
+PROCEDURE ClassifyData(rest: STRING): INTEGER;
+VAR kind: INTEGER;
+BEGIN
+  IF ~Simple(rest) OR Text.StartsWith(rest, "on") OR Text.StartsWith(rest, "ng-")
+     OR Text.StartsWith(rest, "hx-") OR Text.StartsWith(rest, "x-") OR Text.StartsWith(rest, "v-")
+     OR (rest = "bind") OR (rest = "style") OR (rest = "srcdoc") OR (rest = "srcset") THEN kind := AttrRefused
+  ELSIF Listed(UrlNames, rest) THEN kind := AttrUrl
+  ELSE kind := AttrPlain
+  END;
+  RETURN kind
+END ClassifyData;
+
+PROCEDURE Classify(tag, name: STRING): INTEGER;
+VAR kind: INTEGER; rest: STRING;
+BEGIN
+  kind := AttrRefused;
+  IF Text.RemovePrefix(name, "data-", rest) THEN kind := ClassifyData(rest)
+  ELSIF Text.RemovePrefix(name, "aria-", rest) THEN
+    IF Simple(rest) THEN kind := AttrPlain END
+  ELSIF Listed(GuardedTags, tag) THEN
+    IF Listed(" class id nonce title ", name) THEN kind := AttrPlain
+    ELSIF (tag = "meta") & (name = "content") THEN kind := AttrPlain
+    ELSIF (tag = "link") & (name = "href") THEN kind := AttrUrl
+    ELSIF (tag = "link") & (name = "hreflang") THEN kind := AttrPlain
+    END
+  ELSIF Listed(UrlNames, name) THEN kind := AttrUrl
+  ELSIF Listed(PlainNames, name) THEN kind := AttrPlain
+  END;
+  RETURN kind
+END Classify;
+END Template.

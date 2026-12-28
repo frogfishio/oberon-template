@@ -1,0 +1,430 @@
+MODULE Markup;
+(* An HTML reader, written from the HTML standard (html.spec.whatwg.org, 13.2): its
+   tokenizer, and as much of the tree construction as decides how text is read, which
+   is what is open, in HTML, SVG or MathML. It shares no code with the library.
+
+   Programs do not all read HTML alike, so it can read in several ways. *)
+IMPORT Buffer, Text;
+
+CONST
+  Start* = 1; Attribute* = 2; Content* = 3; End* = 4; Comment* = 5;     (* Kinds of items *)
+
+  Simple* = 0;       (* Only script and style hold raw text, and SVG means nothing. *)
+  Flat* = 1;         (* All of HTML's raw text, and SVG means nothing. *)
+  Tree* = 2;         (* The standard, in a browser without scripting *)
+  Scripting* = 3;    (* The standard, with it, and with markup allowed inside select *)
+
+  Most* = 6000; Longest = 100000; Deep = 400;
+  Html = 0; Svg = 1; Math = 2;
+  Void = "|area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr|";
+  Breakout = "|b|big|blockquote|body|br|center|code|dd|div|dl|dt|em|embed|h1|h2|h3|h4|h5|h6|head|hr|i|img|li|listing|menu|meta|nobr|ol|p|pre|ruby|s|small|span|strong|strike|sub|sup|table|tt|u|ul|var|";
+  Special = "|address|applet|article|aside|blockquote|body|button|caption|center|dd|details|dir|div|dl|dt|fieldset|footer|form|h1|h2|h3|h4|h5|h6|header|li|main|marquee|nav|noscript|object|ol|p|pre|section|select|table|tbody|td|template|tfoot|th|thead|tr|ul|";
+  Marks = "|table|template|td|th|caption|marquee|object|applet|";       (* End the search for an open element. *)
+  Formatting = "|a|b|big|code|em|font|i|nobr|s|small|strike|strong|tt|u|";
+  Closing = "|address|article|aside|blockquote|center|details|dir|div|dl|fieldset|footer|form|header|main|menu|nav|ol|p|plaintext|pre|section|summary|table|ul|xmp|";   (* Close a paragraph. *)
+
+TYPE
+  (* a is a name, or the element with raw text that Content is in. b is a value or a text.
+     An Attribute belongs to the Start before it. *)
+  Item* = RECORD kind*: INTEGER; a*, b*: STRING END;
+  Page* = RECORD count*: INTEGER; item*: ARRAY Most OF Item END;
+
+  Open = RECORD name: STRING; space, id: INTEGER; enters: BOOLEAN END;     (* enters: HTML is read inside, though it is SVG or MathML. *)
+
+VAR
+  s: ARRAY Longest OF CHAR; size, at, way: INTEGER;       (* The page, and where in it. *)
+  open: ARRAY Deep OF Open; depth, lastId: INTEGER;
+  format: ARRAY Deep OF Open; formats: INTEGER;            (* Formatting elements, which open again. An id of 0 is a mark. *)
+
+PROCEDURE In(name, list: STRING): BOOLEAN;
+RETURN Text.Contains(list, "|" + name + "|")
+END In;
+
+PROCEDURE Space(c: CHAR): BOOLEAN;
+RETURN (c = " ") OR (c = "\t") OR (c = "\n") OR (c = "\u{c}")
+END Space;
+
+PROCEDURE Letter(c: CHAR): BOOLEAN;
+RETURN (c >= "a") & (c <= "z") OR (c >= "A") & (c <= "Z")
+END Letter;
+
+PROCEDURE Small(c: CHAR): CHAR;
+BEGIN IF (c >= "A") & (c <= "Z") THEN c := CHR(ORD(c) + 32) END
+RETURN c
+END Small;
+
+PROCEDURE Lower(c: CHAR): STRING;
+RETURN STR(Small(c))
+END Lower;
+
+(* The character i places ahead, or 0 after the end. *)
+PROCEDURE Ahead(i: INTEGER): CHAR;
+VAR c: CHAR;
+BEGIN IF at + i < size THEN c := s[at + i] ELSE c := CHR(0) END
+RETURN c
+END Ahead;
+
+(* Whether what comes next is what, in any case of letters. *)
+PROCEDURE Next(what: STRING): BOOLEAN;
+VAR i: INTEGER;
+BEGIN i := 0; WHILE (i < LEN(what)) & (at + i < size) & (Small(s[at + i]) = what[i]) DO INC(i) END
+RETURN i = LEN(what)
+END Next;
+
+PROCEDURE Put(VAR p: Page; kind: INTEGER; a, b: STRING);
+BEGIN
+  IF (kind = Content) & (p.count > 0) & (p.item[p.count - 1].kind = Content) & (p.item[p.count - 1].a = a) THEN p.item[p.count - 1].b := p.item[p.count - 1].b + b
+  ELSIF (kind # Content) OR (b # "") THEN p.item[p.count].kind := kind; p.item[p.count].a := a; p.item[p.count].b := b; INC(p.count) END
+END Put;
+
+(* ---- What is open ---- *)
+
+PROCEDURE Push(name: STRING; space: INTEGER; enters: BOOLEAN);
+BEGIN INC(lastId); open[depth].name := name; open[depth].space := space; open[depth].enters := enters; open[depth].id := lastId; INC(depth)
+END Push;
+
+(* The place of the last open element of HTML with this name, unless one from stops comes first. -1: there is none. *)
+PROCEDURE Find(name, stops: STRING): INTEGER;
+VAR i: INTEGER;
+BEGIN
+  i := depth - 1;
+  WHILE (i >= 0) & ((open[i].space # Html) OR (open[i].name # name)) DO
+    IF (open[i].space = Html) & In(open[i].name, stops) OR (stops # "|template|") & (stops # "|table|template|") & (stops # "") & (open[i].enters OR (open[i].name = "annotation-xml")) THEN i := -1 ELSE DEC(i) END
+  END
+RETURN i
+END Find;
+
+PROCEDURE PopTo(i: INTEGER);
+BEGIN IF i >= 0 THEN depth := i END
+END PopTo;
+
+PROCEDURE Mark;
+BEGIN format[formats].id := 0; INC(formats)
+END Mark;
+
+PROCEDURE Unmark;
+BEGIN WHILE (formats > 0) & (format[formats - 1].id # 0) DO DEC(formats) END; IF formats > 0 THEN DEC(formats) END
+END Unmark;
+
+PROCEDURE IsOpen(id: INTEGER): BOOLEAN;
+VAR i: INTEGER;
+BEGIN i := depth - 1; WHILE (i >= 0) & (open[i].id # id) DO DEC(i) END
+RETURN i >= 0
+END IsOpen;
+
+(* Open the formatting elements again that were closed only by an element around them. *)
+PROCEDURE Reopen;
+VAR i: INTEGER;
+BEGIN
+  i := formats; WHILE (i > 0) & (format[i - 1].id # 0) & ~IsOpen(format[i - 1].id) DO DEC(i) END;
+  WHILE i < formats DO Push(format[i].name, Html, FALSE); format[i].id := lastId; INC(i) END
+END Reopen;
+
+PROCEDURE DropFormat(i: INTEGER);
+BEGIN DEC(formats); WHILE i < formats DO format[i] := format[i + 1]; INC(i) END
+END DropFormat;
+
+(* The end of a formatting element: what stays open are the blocks inside it. *)
+PROCEDURE EndFormat(name: STRING);
+VAR i, f, last, scope: INTEGER;
+BEGIN
+  f := formats - 1; WHILE (f >= 0) & (format[f].id # 0) & (format[f].name # name) DO DEC(f) END;
+  IF (f >= 0) & (format[f].id # 0) THEN
+    IF ~IsOpen(format[f].id) THEN DropFormat(f)
+    ELSE
+      i := depth - 1; scope := 0; WHILE open[i].id # format[f].id DO IF (open[i].space = Html) & In(open[i].name, Marks) OR open[i].enters THEN scope := 1 END; DEC(i) END;
+      IF scope = 0 THEN
+        DropFormat(f); last := i;
+        WHILE i < depth - 1 DO open[i] := open[i + 1]; IF (open[i].space = Html) & In(open[i].name, Special) THEN last := i + 1 END; INC(i) END;
+        depth := last
+      END
+    END
+  ELSE i := Find(name, Special); PopTo(i) END
+END EndFormat;
+
+(* A start tag read as HTML. TRUE if raw text follows. *)
+PROCEDURE StartHtml(name: STRING; selfClosing: BOOLEAN): BOOLEAN;
+VAR raw, ignored: BOOLEAN; select, i, k: INTEGER;
+BEGIN
+  raw := FALSE; ignored := FALSE; select := Find("select", "|template|");
+  IF select >= 0 THEN
+    IF name = "select" THEN PopTo(select); ignored := TRUE
+    ELSIF way = Tree THEN
+      IF (name = "input") OR (name = "textarea") THEN PopTo(select)
+      ELSIF (name = "table") OR (name = "td") THEN IF Find("table", "|template|") >= 0 THEN PopTo(select) ELSE ignored := TRUE END
+      ELSIF ~In(name, "|option|optgroup|script|template|") THEN ignored := TRUE END
+    ELSIF name = "input" THEN PopTo(select) END
+  END;
+  IF ~ignored THEN
+    IF In(name, "|script|style|title|textarea|xmp|iframe|noembed|noframes|plaintext|") OR (name = "noscript") & (way = Scripting) THEN raw := TRUE;
+      IF In(name, "|xmp|plaintext|") THEN PopTo(Find("p", Marks + "button|")) END;
+      IF In(name, "|xmp|iframe|textarea|") & (name # "textarea") THEN Reopen END
+    ELSIF (name = "svg") OR (name = "math") THEN Reopen; IF ~selfClosing THEN Push(name, 1 + ORD(name = "math"), FALSE) END
+    ELSIF name = "td" THEN
+      i := Find("table", "|template|"); k := Find("template", "");
+      IF i >= 0 THEN
+        k := Find("td", "|table|template|"); IF k >= 0 THEN PopTo(k); Unmark END;
+        PopTo(Find("table", "|template|") + 1); Push("tbody", Html, FALSE); Push("tr", Html, FALSE); Push("td", Html, FALSE); Mark
+      ELSIF k >= 0 THEN PopTo(k + 1); Push("td", Html, FALSE); Mark END
+    ELSIF name = "table" THEN
+      i := Find("table", "|template|"); k := Find("td", "|table|template|");
+      IF (i >= 0) & (k < 0) THEN PopTo(i) ELSE PopTo(Find("p", Marks + "button|")) END; Push(name, Html, FALSE)
+    ELSIF name = "template" THEN Push(name, Html, FALSE); Mark
+    ELSIF name = "form" THEN
+      IF (Find("form", "|template|") < 0) OR (Find("template", "") >= 0) THEN PopTo(Find("p", Marks + "button|")); Push(name, Html, FALSE) END
+    ELSE
+      IF In(name, Closing) THEN PopTo(Find("p", Marks + "button|"))
+      ELSIF name = "button" THEN PopTo(Find("button", Marks))
+      ELSIF name = "a" THEN i := formats - 1; WHILE (i >= 0) & (format[i].id # 0) & (format[i].name # "a") DO DEC(i) END; IF (i >= 0) & (format[i].id # 0) THEN EndFormat("a") END
+      ELSIF (name = "option") & (depth > 0) & (open[depth - 1].name = "option") & (open[depth - 1].space = Html) THEN DEC(depth) END;
+      IF ~In(name, Closing) & ~In(name, "|base|link|meta|") THEN Reopen END;
+      IF ~In(name, Void) THEN
+        Push(name, Html, FALSE);
+        IF In(name, Formatting) THEN format[formats] := open[depth - 1]; INC(formats) ELSIF name = "object" THEN Mark END
+      END
+    END
+  END
+RETURN raw
+END StartHtml;
+
+PROCEDURE EndHtml(name: STRING);
+VAR i: INTEGER;
+BEGIN
+  IF (way = Tree) & (Find("select", "|template|") >= 0) & ~In(name, "|select|option|template|table|td|") THEN
+  ELSIF name = "template" THEN i := Find(name, ""); IF i >= 0 THEN PopTo(i); Unmark END
+  ELSIF name = "table" THEN i := Find(name, "|template|"); IF i >= 0 THEN IF Find("td", "|table|template|") >= 0 THEN Unmark END; PopTo(i) END
+  ELSIF name = "td" THEN i := Find(name, "|table|template|"); IF i >= 0 THEN PopTo(i); Unmark END
+  ELSIF In(name, Formatting) THEN EndFormat(name)
+  ELSIF name = "form" THEN
+    i := Find(name, Marks); IF i >= 0 THEN IF Find("template", "") >= 0 THEN PopTo(i) ELSE DEC(depth); WHILE i < depth DO open[i] := open[i + 1]; INC(i) END END END
+  ELSIF name = "select" THEN PopTo(Find(name, "|template|"))
+  ELSIF name = "p" THEN PopTo(Find(name, Marks + "button|"))
+  ELSIF In(name, Special) THEN i := Find(name, Marks); IF (i >= 0) & (name = "object") THEN Unmark END; PopTo(i)
+  ELSE PopTo(Find(name, Special)) END
+END EndHtml;
+
+(* Leave SVG and MathML for what HTML is read in. *)
+PROCEDURE LeaveForeign;
+BEGIN WHILE (depth > 0) & (open[depth - 1].space # Html) & ~open[depth - 1].enters DO DEC(depth) END
+END LeaveForeign;
+
+PROCEDURE InForeign(): BOOLEAN;
+RETURN (depth > 0) & (open[depth - 1].space # Html)
+END InForeign;
+
+(* TRUE if raw text follows. first is where the attributes of this tag begin in p. *)
+PROCEDURE StartTag(VAR p: Page; name: STRING; first: INTEGER; selfClosing: BOOLEAN): BOOLEAN;
+VAR raw, enters, font: BOOLEAN; space, i: INTEGER; o: Open;
+BEGIN
+  IF way = Simple THEN raw := In(name, "|script|style|")
+  ELSIF way = Flat THEN raw := In(name, "|script|style|title|textarea|xmp|iframe|noembed|noframes|noscript|plaintext|")
+  ELSE
+    IF InForeign() THEN o := open[depth - 1] END;
+    IF ~InForeign() OR (o.space = Math) & (o.name = "annotation-xml") & (name = "svg") OR o.enters & ((o.space = Svg) OR (o.name = "annotation-xml") OR ~In(name, "|mglyph|malignmark|")) THEN raw := StartHtml(name, selfClosing)
+    ELSE
+      font := FALSE; enters := FALSE;
+      FOR i := first TO p.count - 1 DO
+        font := font OR In(p.item[i].a, "|color|face|size|");
+        IF (p.item[i].a = "encoding") & In(Text.LowerASCII(p.item[i].b), "|text/html|application/xhtml+xml|") THEN enters := TRUE END
+      END;
+      IF In(name, Breakout) OR (name = "font") & font THEN LeaveForeign; raw := StartHtml(name, selfClosing)
+      ELSE
+        space := o.space; raw := FALSE;
+        IF space = Svg THEN enters := In(name, "|foreignobject|desc|title|") ELSE enters := enters & (name = "annotation-xml") OR In(name, "|mi|mo|mn|ms|mtext|") END;
+        IF ~selfClosing THEN Push(name, space, enters) END
+      END
+    END
+  END
+RETURN raw
+END StartTag;
+
+PROCEDURE EndTag(name: STRING);
+VAR i: INTEGER;
+BEGIN
+  IF way >= Tree THEN
+    IF InForeign() & In(name, "|br|p|") THEN LeaveForeign END;
+    i := depth - 1; WHILE (i >= 0) & (open[i].space # Html) & (open[i].name # name) DO DEC(i) END;
+    IF (i >= 0) & (open[i].space # Html) THEN PopTo(i) ELSIF (i >= 0) OR ~InForeign() THEN EndHtml(name) END
+  END
+END EndTag;
+
+(* ---- The tokenizer ---- *)
+
+(* The character reference at the ampersand here, and past it. A bare ampersand if it is none. *)
+PROCEDURE Reference(attribute: BOOLEAN): CHAR;
+CONST Names = "|amp;&|AMP;&|lt;<|LT;<|gt;>|GT;>|quot;\"|QUOT;\"|apos;'|colon;:|Tab;\t|NewLine;\n|quest;?|num;#|sol;/|lpar;(|rpar;)|equals;=|nbsp;\u{a0}|copy;©|reg;®|not;¬|para;¶|sect;§|deg;°|";
+  Old = "|amp|AMP|lt|LT|gt|GT|quot|QUOT|nbsp|copy|reg|not|para|sect|deg|";
+  Windows = "\u{20ac}\u{81}\u{201a}\u{192}\u{201e}\u{2026}\u{2020}\u{2021}\u{2c6}\u{2030}\u{160}\u{2039}\u{152}\u{8d}\u{17d}\u{8f}\u{90}\u{2018}\u{2019}\u{201c}\u{201d}\u{2022}\u{2013}\u{2014}\u{2dc}\u{2122}\u{161}\u{203a}\u{153}\u{9d}\u{17e}\u{178}";
+VAR out, name, rest: STRING; n, d, base, i: INTEGER;
+BEGIN
+  out := "&"; i := 1;
+  IF Ahead(1) = "#" THEN
+    base := 10; i := 2; IF (Ahead(2) = "x") OR (Ahead(2) = "X") THEN base := 16; i := 3 END; n := -1;
+    REPEAT
+      d := ORD(Ahead(i)); IF (d >= 48) & (d <= 57) THEN d := d - 48 ELSIF (d >= 65) & (d <= 70) THEN d := d - 55 ELSIF (d >= 97) & (d <= 102) THEN d := d - 87 ELSE d := 99 END;
+      IF d < base THEN IF n < 0 THEN n := 0 END; IF n < 1114112 THEN n := n * base + d END; INC(i) END
+    UNTIL d >= base;
+    IF n >= 0 THEN
+      IF Ahead(i) = ";" THEN INC(i) END;
+      IF (n >= 80H) & (n <= 9FH) THEN out := STR(Windows[n - 80H]) ELSIF (n = 0) OR (n > 10FFFFH) OR (n >= 0D800H) & (n <= 0DFFFH) THEN out := "\u{fffd}" ELSE out := STR(CHR(n)) END;
+      INC(at, i)
+    ELSE INC(at) END
+  ELSE
+    WHILE (i < 9) & (Letter(Ahead(i)) OR (Ahead(i) >= "0") & (Ahead(i) <= "9")) DO name := name + STR(Ahead(i)); INC(i) END;
+    IF (name # "") & (Ahead(i) = ";") & Text.Cut(Names, "|" + name + ";", rest, out) THEN INC(at, i + 1)
+    ELSE
+      (* Some may go without the semicolon, but in an attribute not before a letter, a digit or an equals sign. *)
+      WHILE (name # "") & ~In(name, Old) DO ASSERT(Text.Substr(name, 0, LEN(name) - 1, name)); DEC(i) END;
+      IF (name # "") & ~(attribute & (Letter(Ahead(i)) OR (Ahead(i) = "=") OR (Ahead(i) >= "0") & (Ahead(i) <= "9"))) THEN
+        ASSERT(Text.Cut(Names, "|" + name + ";", rest, out)); INC(at, i)
+      ELSE out := "&"; INC(at) END
+    END
+  END
+RETURN out[0]
+END Reference;
+
+(* One character or reference. *)
+PROCEDURE One(attribute: BOOLEAN): CHAR;
+VAR c: CHAR;
+BEGIN IF s[at] = "&" THEN c := Reference(attribute) ELSE c := s[at]; INC(at) END
+RETURN c
+END One;
+
+(* The rest of a tag after its name. FALSE if the page ends inside it, and then there is no tag. *)
+PROCEDURE Attributes(VAR p: Page; VAR selfClosing: BOOLEAN): BOOLEAN;
+VAR name, value: STRING; done, twice: BOOLEAN; quote: CHAR; first, i: INTEGER;
+BEGIN
+  first := p.count; done := FALSE; selfClosing := FALSE;
+  WHILE ~done & (at < size) DO
+    IF Space(s[at]) THEN INC(at)
+    ELSIF s[at] = ">" THEN INC(at); done := TRUE
+    ELSIF s[at] = "/" THEN INC(at); selfClosing := Ahead(0) = ">"
+    ELSE
+      Buffer.Add(Small(s[at])); value := ""; INC(at);
+      WHILE (at < size) & ~Space(s[at]) & (s[at] # "/") & (s[at] # ">") & (s[at] # "=") DO Buffer.Add(Small(s[at])); INC(at) END;
+      name := Buffer.Take();
+      WHILE Space(Ahead(0)) DO INC(at) END;
+      IF Ahead(0) = "=" THEN
+        INC(at); WHILE Space(Ahead(0)) DO INC(at) END; quote := Ahead(0);
+        IF (quote = "\"") OR (quote = "'") THEN
+          INC(at); WHILE (at < size) & (s[at] # quote) DO Buffer.Add(One(TRUE)) END; INC(at)
+        ELSE WHILE (at < size) & ~Space(s[at]) & (s[at] # ">") DO Buffer.Add(One(TRUE)) END END;
+        value := Buffer.Take()
+      END;
+      twice := FALSE; FOR i := first TO p.count - 1 DO twice := twice OR (p.item[i].a = name) END;
+      IF ~twice THEN Put(p, Attribute, name, value) END
+    END
+  END
+RETURN done
+END Attributes;
+
+PROCEDURE TagName(): STRING;
+VAR name: STRING;
+BEGIN WHILE (at < size) & ~Space(s[at]) & (s[at] # "/") & (s[at] # ">") DO Buffer.Add(Small(s[at])); INC(at) END; name := Buffer.Take()
+RETURN name
+END TagName;
+
+PROCEDURE Tag(VAR p: Page; VAR raw: STRING);
+VAR name: STRING; first: INTEGER; ending, selfClosing: BOOLEAN;
+BEGIN
+  INC(at); ending := s[at] = "/"; IF ending THEN INC(at) END; name := TagName(); first := p.count;
+  IF ~ending THEN Put(p, Start, name, "") END;
+  IF ~Attributes(p, selfClosing) THEN p.count := first
+  ELSIF ending THEN p.count := first; Put(p, End, name, ""); EndTag(name)
+  ELSE
+    IF selfClosing THEN p.item[first].b := "/" END;
+    IF StartTag(p, name, first + 1, selfClosing) THEN raw := name END
+  END
+END Tag;
+
+(* The text of an element that holds no markup, up to its end tag. *)
+PROCEDURE Raw(VAR p: Page; name: STRING);
+VAR word: STRING; done: BOOLEAN; state, dashes, i: INTEGER; c: CHAR;
+
+  PROCEDURE Delimits(c: CHAR): BOOLEAN;
+  RETURN Space(c) OR (c = "/") OR (c = ">")
+  END Delimits;
+
+BEGIN
+  done := FALSE; state := 0; dashes := 0;                  (* In a script: 1 is after <!--, and 2 after a <script in that. *)
+  WHILE ~done & (at < size) DO
+    c := s[at];
+    IF (state < 2) & (name # "plaintext") & Next("</" + name) & Delimits(Ahead(LEN(name) + 2)) THEN done := TRUE
+    ELSIF In(name, "|title|textarea|") THEN Buffer.Add(One(FALSE))
+    ELSE
+      IF name = "script" THEN
+        IF (state = 0) & Next("<!--") THEN state := 1; Buffer.AddText("<!-"); INC(at, 3); dashes := 2; c := "-"
+        ELSIF c = "-" THEN INC(dashes)
+        ELSIF (c = ">") & (dashes >= 2) THEN state := 0; dashes := 0
+        ELSE
+          dashes := 0;
+          IF (c = "<") & (state > 0) THEN
+            i := 1 + ORD(state = 2); word := "";
+            IF (state = 1) OR (Ahead(1) = "/") THEN
+              WHILE Letter(Ahead(i)) DO word := word + Lower(Ahead(i)); INC(i) END;
+              IF (word = "script") & Delimits(Ahead(i)) THEN state := 3 - state; WHILE i > 0 DO Buffer.Add(s[at]); INC(at); DEC(i) END; c := s[at] END
+            END
+          END
+        END
+      END;
+      Buffer.Add(c); INC(at)
+    END
+  END;
+  Put(p, Content, name, Buffer.Take())
+END Raw;
+
+PROCEDURE CommentText(VAR p: Page);
+VAR done: BOOLEAN;
+BEGIN
+  INC(at, 4); done := FALSE;
+  IF Next(">") THEN INC(at); done := TRUE ELSIF Next("->") THEN INC(at, 2); done := TRUE END;
+  WHILE ~done & (at < size) DO
+    IF Next("-->") THEN INC(at, 3); done := TRUE ELSIF Next("--!>") THEN INC(at, 4); done := TRUE
+    ELSE Buffer.Add(s[at]); INC(at) END
+  END;
+  Put(p, Comment, "", Buffer.Take())
+END CommentText;
+
+(* A comment that is not written as one, which ends at the first >. *)
+PROCEDURE Bogus(VAR p: Page; skip: INTEGER);
+BEGIN
+  INC(at, skip); WHILE (at < size) & (s[at] # ">") DO Buffer.Add(s[at]); INC(at) END; INC(at);
+  Put(p, Comment, "", Buffer.Take())
+END Bogus;
+
+(* The same with one kind of line end, as every reader sees it. *)
+PROCEDURE Lines*(s: STRING): STRING;
+VAR a, b: STRING;
+BEGIN ASSERT(Text.Replace(s, "\r\n", "\n", a)); ASSERT(Text.Replace(a, "\r", "\n", b))
+RETURN b
+END Lines;
+
+(* Read the text of a page, or a part for use inside a div. *)
+PROCEDURE Read*(text: STRING; how: INTEGER; VAR p: Page);
+VAR raw, page: STRING; i: INTEGER;
+
+  PROCEDURE EndText;
+  BEGIN Put(p, Content, "", Buffer.Take())
+  END EndText;
+
+BEGIN
+  FOR i := 0 TO p.count - 1 DO p.item[i].a := ""; p.item[i].b := "" END; p.count := 0;
+  page := Lines(text); size := LEN(page); FOR i := 0 TO size - 1 DO s[i] := page[i] END;
+  at := 0; way := how; depth := 0; lastId := 0; formats := 0;
+  WHILE at < size DO
+    raw := "";
+    IF s[at] # "<" THEN
+      IF (way >= Tree) & (~InForeign() OR open[depth - 1].enters) THEN Reopen END;
+      Buffer.Add(One(FALSE))
+    ELSIF Letter(Ahead(1)) OR (Ahead(1) = "/") & Letter(Ahead(2)) THEN EndText; Tag(p, raw); IF raw # "" THEN Raw(p, raw) END
+    ELSIF Next("<!--") THEN EndText; CommentText(p)
+    ELSIF Next("<![cdata[") & (s[at + 3] = "C") & (way >= Tree) & InForeign() THEN
+      INC(at, 9); WHILE (at < size) & ~Next("]]>") DO Buffer.Add(s[at]); INC(at) END; INC(at, 3)
+    ELSIF Next("<!") THEN EndText; Bogus(p, 2) ELSIF Next("<?") THEN EndText; Bogus(p, 1)
+    ELSIF Next("</>") THEN INC(at, 3)
+    ELSIF Next("</") & (at + 2 < size) THEN EndText; Bogus(p, 2)
+    ELSE Buffer.Add("<"); INC(at) END
+  END;
+  EndText
+END Read;
+END Markup.

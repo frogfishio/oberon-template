@@ -1,0 +1,437 @@
+MODULE Template;
+IMPORT Bytes, M := Bytes.Managed, Text;
+
+CONST
+  fromNone = 0; fromCode = 1; fromValue = 2;
+  RenderChunk = 4096;   (* LIMITS.md#blocks-for-copying *)
+  NamesOfStep = 8;      (* So many names looked through are a step. LIMITS.md says why. *)
+  CharsOfName = 4;      (* So many characters compared are a name. *)
+
+TYPE
+  (** How large a page may get. `output`: its bytes in UTF-8. `steps`: how many tags may run, counting each pass of a loop. Every
+      8 names that are looked through to find values count as one more.
+      `Defaults` fills in the usual numbers. A new one has 0 for both, which allows no output. *)
+  Limits* = RECORD
+    output*: INTEGER;    (* bytes of UTF-8 produced *)
+    steps*: INTEGER      (* tags run, counting every pass of a loop *)
+  END;
+
+  (** The links that a value would have made unsafe, and which were therefore changed. *)
+  Links* = RECORD
+    changed*: INTEGER;   (* how many there are *)
+    at*: INTEGER;        (* the place in the template of the value or block that did it first, or -1 *)
+    value*: STRING       (* that value. It can be empty: with none in it, "/{{user}}/{{repo}}" would name a host *)
+  END;
+
+  (* Where names are looked up: the caller's values, or one item of a list
+     held in field, as a range of its data. *)
+  Scope = RECORD field, start, end: INTEGER END;
+
+  (* A lookup result: a range of the data of field. *)
+  Found = RECORD kind, field, start, end: INTEGER END;
+
+  Frame = RECORD
+    ip, stop: INTEGER;
+    scope: Scope;
+    loop: BOOLEAN;
+    body, next, last: INTEGER    (* the loop body, and the items still to come *)
+  END;
+
+  Entry = RECORD
+    optional: BOOLEAN;
+    levels, at, name, size: INTEGER  (* name and size are a range of the code *)
+  END;
+
+  (** A page that comes in pieces. `Open` starts it and `Next` gives the pieces. *)
+  Stream* = RECORD
+    code: BYTES; values: Values; limits: Limits;
+    status, failedAt: INTEGER;       (* Ok while there may be more *)
+    top: INTEGER; frame: ARRAY MaxDepth + 1 OF Frame;
+    steps, work, produced: INTEGER;
+    from, field, pos, stop, mode: INTEGER;   (* bytes being copied *)
+    entity: STRING; entityAt: INTEGER;       (* an escape partly written *)
+    url: Url; host: Host; judging: BOOLEAN;  (* the bytes being copied belong to a URL *)
+    urlValue: INTEGER; source: Found;        (* the latest value in this URL, or -1, and its data *)
+    blockAt: INTEGER;                        (* the block tag that ran in this URL after its latest value, or -1 *)
+    lastOp: INTEGER;                         (* 0 where a body ended *)
+    counted: BOOLEAN;                        (* this URL is one of changed *)
+    changed, changedAt: INTEGER; first: Found
+  END;
+
+(** Sets the limits that `Render` uses: DefaultOutput and DefaultSteps. *)
+PROCEDURE Defaults*(VAR limits: Limits);
+BEGIN
+  limits.output := DefaultOutput; limits.steps := DefaultSteps
+END Defaults;
+
+(** Starts a page that comes in pieces. The stream has its own copy, so the template and the values may change. Ok, NotCompiled,
+    InvalidRange for a negative limit, or what `Check` gives. `stream` changes only on Ok. *)
+PROCEDURE Open*(template: Template; values: Values; limits: Limits; VAR stream: Stream): INTEGER;
+VAR fresh: Stream; status: INTEGER;
+BEGIN
+  IF ~template.ready THEN status := NotCompiled
+  ELSIF values.status # Ok THEN status := values.status
+  ELSIF (limits.output < 0) OR (limits.steps < 0) THEN status := InvalidRange
+  ELSE
+    status := Ok;
+    fresh.code := template.code; fresh.values := values; fresh.limits := limits;
+    fresh.failedAt := -1; fresh.urlValue := -1; fresh.blockAt := -1; fresh.changedAt := -1;
+    fresh.frame[0].stop := LEN(template.code); fresh.frame[0].scope.field := -1;
+    stream := fresh
+  END;
+  RETURN status
+END Open;
+
+PROCEDURE Stop(VAR s: Stream; status, at: INTEGER);
+BEGIN
+  s.status := status; s.failedAt := at
+END Stop;
+
+PROCEDURE ReadEntry(VAR s: Stream; VAR ip: INTEGER; VAR e: Entry);
+BEGIN
+  e.optional := s.code[ip] = 1; e.levels := s.code[ip + 1]; e.at := WordAt(s.code, ip + 2);
+  e.size := s.code[ip + 6]; e.name := ip + 7;
+  ip := e.name + e.size
+END ReadEntry;
+
+(* Compared from the end, since long names of one page often begin alike. cost is how many names this was worth. *)
+PROCEDURE SameName(VAR s: Stream; e: Entry; data: BYTES; at, size: INTEGER; VAR cost: INTEGER): BOOLEAN;
+VAR i: INTEGER;
+BEGIN
+  INC(cost); i := size;
+  IF size = e.size THEN
+    WHILE (i > 0) & (s.code[e.name + i - 1] = data[at + i - 1]) DO DEC(i) END;
+    cost := cost + (size - i) DIV CharsOfName
+  END;
+  RETURN (size = e.size) & (i = 0)
+END SameName;
+
+(* Search the one scope that e names. Never fall back to an outer one: a
+   field missing from a row must not silently take the page's value.
+   The names looked through count, so that the limit on steps is one on time. *)
+PROCEDURE Find(VAR s: Stream; e: Entry; VAR f: Found): BOOLEAN;
+VAR i, p, size, loops: INTEGER; scope: Scope; found: BOOLEAN; data: BYTES;
+BEGIN
+  i := s.top; loops := e.levels;
+  WHILE loops > 0 DO
+    IF s.frame[i].loop THEN DEC(loops) END;
+    DEC(i)
+  END;
+  scope := s.frame[i].scope; found := FALSE;
+  IF scope.field < 0 THEN
+    i := 0;
+    WHILE ~found & (i < s.values.used) DO
+      found := SameName(s, e, s.values.field[i].name, 0, LEN(s.values.field[i].name), s.work);
+      IF found THEN
+        f.kind := s.values.field[i].kind; f.field := i;
+        f.start := 0; f.end := LEN(s.values.field[i].data)
+      END;
+      INC(i)
+    END
+  ELSE
+    p := scope.start; f.field := scope.field; data := s.values.field[scope.field].data;
+    WHILE ~found & (p < scope.end) DO
+      size := data[p];
+      IF size # e.size THEN INC(s.work) ELSE found := SameName(s, e, data, p + 1, size, s.work) END;
+      p := p + 1 + size;
+      f.start := p + 5; f.end := f.start + ((data[p + 1] * 256 + data[p + 2]) * 256 + data[p + 3]) * 256 + data[p + 4];
+      IF found THEN f.kind := data[p] END;
+      p := f.end
+    END
+  END;
+  s.steps := s.steps + s.work DIV NamesOfStep; s.work := s.work MOD NamesOfStep;
+  RETURN found
+END Find;
+
+PROCEDURE Source(VAR s: Stream; pos: INTEGER): INTEGER;
+VAR b: INTEGER;
+BEGIN
+  IF s.from = fromCode THEN b := s.code[pos] ELSE b := s.values.field[s.field].data[pos] END;
+  RETURN b
+END Source;
+
+(* Select bytes to copy. The first of a URL are judged on the way, see Judge. *)
+PROCEDURE Begin(VAR s: Stream; from, field, start, stop, mode: INTEGER; url: BOOLEAN);
+BEGIN
+  s.from := from; s.field := field; s.pos := start; s.stop := stop; s.mode := mode; s.judging := url & (mode # AttrQuery);
+  (* A template may spell out any URL of its own, but only without values. Its bytes are written by now. Compile finds this, but
+     for a scheme that several blocks make together. *)
+  IF url & (s.url.state = UrlBad) & (s.urlValue >= 0) THEN Stop(s, UnsafeURL, s.urlValue) END
+END Begin;
+
+PROCEDURE Push(VAR s: Stream; ip, size: INTEGER);
+BEGIN
+  IF size > 0 THEN
+    s.frame[s.top + 1] := s.frame[s.top];
+    INC(s.top);
+    s.frame[s.top].ip := ip; s.frame[s.top].stop := ip + size; s.frame[s.top].loop := FALSE
+  END
+END Push;
+
+PROCEDURE Tick(VAR s: Stream; at: INTEGER);
+BEGIN
+  IF s.steps >= s.limits.steps THEN Stop(s, StepLimit, at) ELSE INC(s.steps) END
+END Tick;
+
+(* Enter the next item of the loop in the top frame. *)
+PROCEDURE NextItem(VAR s: Stream);
+VAR size: INTEGER; field: INTEGER;
+BEGIN
+  field := s.frame[s.top].scope.field;
+  size := WordAt(s.values.field[field].data, s.frame[s.top].next);
+  s.frame[s.top].scope.start := s.frame[s.top].next + 4;
+  s.frame[s.top].scope.end := s.frame[s.top].next + 4 + size;
+  s.frame[s.top].next := s.frame[s.top].scope.end;
+  s.frame[s.top].ip := s.frame[s.top].body
+END NextItem;
+
+PROCEDURE RunBlock(VAR s: Stream; op, ip: INTEGER);
+VAR e: Entry; f: Found; found, yes: BOOLEAN; first, second: INTEGER;
+BEGIN
+  ReadEntry(s, ip, e);
+  first := WordAt(s.code, ip); second := WordAt(s.code, ip + 4); ip := ip + 8;
+  s.frame[s.top].ip := ip + first + second; s.blockAt := e.at;
+  Tick(s, e.at); found := Find(s, e, f);
+  IF s.status # Ok THEN (* out of steps *)
+  ELSIF ~found & ~e.optional THEN Stop(s, MissingValue, e.at)
+  ELSIF found & (op = opEach) & (f.kind # KindList) THEN Stop(s, WrongKind, e.at)
+  ELSE
+    yes := found & (f.end > f.start) & (f.kind # KindZero);
+    IF ~yes THEN Push(s, ip + first, second)
+    ELSIF op = opIf THEN Push(s, ip, first)
+    ELSE
+      (* An empty body is still a loop. It runs each pass and counts it. *)
+      s.frame[s.top + 1] := s.frame[s.top]; INC(s.top);
+      s.frame[s.top].loop := TRUE; s.frame[s.top].body := ip; s.frame[s.top].stop := ip + first;
+      s.frame[s.top].next := f.start; s.frame[s.top].last := f.end;
+      s.frame[s.top].scope.field := f.field;
+      NextItem(s)
+    END
+  END
+END RunBlock;
+
+PROCEDURE RunValue(VAR s: Stream; ip: INTEGER);
+VAR e: Entry; f: Found; mode: INTEGER;
+BEGIN
+  mode := s.code[ip]; INC(ip); ReadEntry(s, ip, e); s.frame[s.top].ip := ip;
+  Tick(s, e.at);
+  IF mode >= AttrUrl THEN s.urlValue := e.at; s.source := f; s.blockAt := -1 END;
+  IF s.status # Ok THEN (* out of steps *)
+  ELSIF Find(s, e, f) THEN
+    IF (f.kind # KindText) & (f.kind # KindZero) THEN Stop(s, WrongKind, e.at)
+    ELSE
+      IF mode >= AttrUrl THEN s.source := f END;
+      Begin(s, fromValue, f.field, f.start, f.end, mode, mode >= AttrUrl)
+    END
+  ELSIF ~e.optional THEN Stop(s, MissingValue, e.at)
+  END
+END RunValue;
+
+(* Run one operation, or leave a finished body. *)
+PROCEDURE Operate(VAR s: Stream);
+VAR ip, op, size: INTEGER; url: Url; host: Host;
+BEGIN
+  ip := s.frame[s.top].ip; op := 0;
+  IF ip < s.frame[s.top].stop THEN op := s.code[ip]; INC(ip) END;
+  (* A long text of the template, or one with a comment in it, may be several literals. They are one piece. *)
+  s.host.joined := s.host.joined OR (op # opUrlLiteral) OR (s.lastOp # opUrlLiteral); s.lastOp := op;
+  IF op > 0 THEN
+    IF (op = opLiteral) OR (op = opUrlLiteral) THEN
+      size := WordAt(s.code, ip); ip := ip + 4;
+      s.frame[s.top].ip := ip + size;
+      Begin(s, fromCode, 0, ip, ip + size, AttrRefused, op = opUrlLiteral)
+    ELSIF op = opUrlBegin THEN s.url := url; s.host := host; s.urlValue := -1; s.blockAt := -1; s.counted := FALSE; s.frame[s.top].ip := ip
+    ELSIF op = opValue THEN RunValue(s, ip)
+    ELSE RunBlock(s, op, ip)
+    END
+  ELSIF s.top = 0 THEN s.status := Done
+  ELSIF s.frame[s.top].loop & (s.frame[s.top].next < s.frame[s.top].last) THEN
+    Tick(s, -1);
+    IF s.status = Ok THEN NextItem(s) END
+  ELSE DEC(s.top)
+  END;
+END Operate;
+
+(* The five characters and spellings of Python's html.escape. *)
+PROCEDURE Escaped(b: INTEGER): STRING;
+VAR e: STRING;
+BEGIN
+  CASE b OF
+    38: e := "&amp;"
+  | 60: e := "&lt;"
+  | 62: e := "&gt;"
+  | 34: e := "&quot;"
+  | 39: e := "&#x27;"
+  ELSE e := ""
+  END;
+  RETURN e
+END Escaped;
+
+PROCEDURE HexDigit(n: INTEGER): CHAR;
+BEGIN
+  IF n < 10 THEN n := n + 48 ELSE n := n + 55 END;
+  RETURN CHR(n)
+END HexDigit;
+
+PROCEDURE Coded(b: INTEGER): STRING;
+BEGIN
+  RETURN "%" + STR(HexDigit(b DIV 16)) + STR(HexDigit(b MOD 16))
+END Coded;
+
+(* Percent-encode all but the unreserved characters of RFC 3986. *)
+PROCEDURE Percent(b: INTEGER): STRING;
+VAR e: STRING; c: CHAR;
+BEGIN
+  c := CHR(b);
+  IF ~IsLetter(c) & ~IsDigit(c) & (c # "-") & (c # ".") & (c # "_") & (c # "~") THEN
+    e := Coded(b)
+  END;
+  RETURN e
+END Percent;
+
+(* Follow a URL while its scheme or its host is open. TRUE if this byte would give it a scheme that is not allowed, or another
+   host than the template's. entity is then what stands instead of it, percent-encoded: the URL is relative, or its host is
+   none. So nothing that is written already has to be taken back. *)
+PROCEDURE Judge(VAR s: Stream; b: INTEGER): BOOLEAN;
+VAR moves, bad: BOOLEAN; none: Found;
+BEGIN
+  UrlStep(s.url, CHR(b), s.urlValue < 0); moves := HostStep(s.host, s.url, CHR(b), s.from = fromCode);
+  bad := (s.urlValue >= 0) & (s.url.state = UrlBad);
+  IF bad THEN s.url.state := UrlSettled; s.host.state := HostSettled END;
+  IF s.host.late THEN
+    IF moves THEN s.entity := "%2F" + Coded(b) ELSIF CHR(b) = ";" THEN s.entity := ";%2F" ELSE s.entity := "%2F" + STR(CHR(b)) END;
+    moves := TRUE
+  ELSIF moves OR bad THEN moves := TRUE; s.entity := Coded(b)
+  END;
+  IF moves THEN
+    IF s.changed = 0 THEN
+      IF bad OR (s.blockAt < 0) THEN s.changedAt := s.urlValue; s.first := s.source ELSE s.changedAt := s.blockAt; s.first := none END
+    END;
+    IF ~s.counted THEN s.counted := TRUE; INC(s.changed) END
+  END;
+  s.judging := (s.url.state <= UrlScheme) OR (s.url.state = UrlSettled) & (s.host.state < HostSettled);
+  RETURN moves
+END Judge;
+
+(* Deliver one byte, or find that the selected bytes are finished. *)
+PROCEDURE NextByte(VAR s: Stream; VAR b: INTEGER): BOOLEAN;
+VAR some: BOOLEAN;
+BEGIN
+  some := TRUE;
+  IF s.entityAt < LEN(s.entity) THEN b := ORD(s.entity[s.entityAt]); INC(s.entityAt)
+  ELSIF s.pos < s.stop THEN
+    b := Source(s, s.pos); INC(s.pos);
+    IF s.judging & Judge(s, b) THEN s.entityAt := 1; b := ORD(s.entity[0])
+    ELSIF s.mode # AttrRefused THEN
+      IF s.mode = AttrQuery THEN s.entity := Percent(b) ELSE s.entity := Escaped(b) END;
+      s.entityAt := 1;
+      IF s.entity # "" THEN b := ORD(s.entity[0]) END
+    END
+  ELSE some := FALSE; s.from := fromNone
+  END;
+  RETURN some
+END NextByte;
+
+(** Writes the next bytes of the page, in UTF-8, into this part of `dst`. A piece can end inside a character.
+
+    Ok means that `written` bytes are there and more may follow. Done means that the page was already complete. OutputLimit,
+    StepLimit, MissingValue, WrongKind and UnsafeURL end the page for good, and what you have of it is **not a whole page**: do
+    not send it on as one. `at` is the place in the template, or -1. After InvalidRange nothing was written and you can go on.
+
+    A link that a value makes unsafe is changed, as `Render` says, and **no status tells you**. `LinksOf` does. *)
+PROCEDURE Next*(VAR stream: Stream; VAR dst: ARRAY OF BYTE; part: Bytes.Range;
+                VAR written, at: INTEGER): INTEGER;
+VAR n, b, status: INTEGER; count, start: INTEGER;
+BEGIN
+  n := 0; count := part.count; start := part.start;
+  IF ~Bytes.ValidRange(LEN(dst), start, count) OR (count = 0) THEN
+    status := InvalidRange; at := -1
+  ELSE
+    WHILE (stream.status = Ok) & (n < count) DO
+      IF stream.from = fromNone THEN Operate(stream)
+      ELSIF NextByte(stream, b) THEN
+        IF stream.produced = stream.limits.output THEN Stop(stream, OutputLimit, -1)
+        ELSE dst[start + n] := b; INC(n); INC(stream.produced)
+        END
+      END
+    END;
+    status := stream.status; at := stream.failedAt; written := n;
+    (* Hand over what was produced first; the next call reports the end. *)
+    IF n > 0 THEN status := Ok; at := -1 END
+  END;
+  RETURN status
+END Next;
+
+(* How many leading bytes of data[0..used) end between characters? *)
+PROCEDURE WholeCharacters(data: ARRAY OF BYTE; used: INTEGER): INTEGER;
+VAR i, width: INTEGER;
+BEGIN
+  i := used - 1;
+  WHILE (i > 0) & (data[i] DIV 64 = 2) DO DEC(i) END;
+  IF data[i] < 128 THEN width := 1 ELSIF data[i] < 224 THEN width := 2   (* LIMITS.md#fixed-by-the-standard *)
+  ELSIF data[i] < 240 THEN width := 3 ELSE width := 4   (* LIMITS.md#fixed-by-the-standard *)
+  END;
+  IF i + width > used THEN used := i END;
+  RETURN used
+END WholeCharacters;
+
+PROCEDURE TakeText(VAR s: STRING): STRING;
+VAR result: STRING;
+BEGIN
+  result := s; s := "";
+  RETURN result
+END TakeText;
+
+(** The links that were changed in what `Next` has given until now. *)
+PROCEDURE LinksOf*(stream: Stream; VAR links: Links);
+VAR data: ARRAY RenderChunk OF BYTE; part, whole: Bytes.Range; value, piece: STRING; at, end, errorAt: INTEGER;
+BEGIN
+  links.changed := stream.changed; links.at := stream.changedAt; at := stream.first.start; end := stream.first.end;
+  WHILE at < end DO
+    part.start := at; part.count := end - at; IF part.count > RenderChunk THEN part.count := RenderChunk END;
+    ASSERT(M.CopyFrom(stream.values.field[stream.first.field].data, part, data, 0));
+    whole.start := 0; whole.count := WholeCharacters(data, part.count);
+    ASSERT(Text.DecodeField(data, whole, piece, errorAt) = 0);
+    value := TakeText(value) + piece; at := at + whole.count
+  END;
+  links.value := value
+END LinksOf;
+
+(** As `Render`, with limits of your own, and `links` tells which links a value would have made unsafe. It changes only on Ok, as
+    `text` does. InvalidRange if a limit is negative. *)
+PROCEDURE RenderWithin*(template: Template; values: Values; limits: Limits;
+                        VAR text: STRING; VAR links: Links; VAR at: INTEGER): INTEGER;
+VAR s: Stream; chunk: ARRAY RenderChunk OF BYTE; part, whole: Bytes.Range;
+    result, piece: STRING; status, n, used, i, errorAt: INTEGER;
+BEGIN
+  at := -1; used := 0;
+  status := Open(template, values, limits, s);
+  WHILE status = Ok DO
+    part.start := used; part.count := RenderChunk - used;
+    status := Next(s, chunk, part, n, at);
+    IF (status = Ok) & (n > 0) THEN
+      used := used + n;
+      whole.start := 0; whole.count := WholeCharacters(chunk, used);
+      ASSERT(Text.DecodeField(chunk, whole, piece, errorAt) = 0);
+      result := TakeText(result) + piece;
+      FOR i := whole.count TO used - 1 DO chunk[i - whole.count] := chunk[i] END;
+      used := used - whole.count
+    END
+  END;
+  IF status = Done THEN text := result; LinksOf(s, links); status := Ok END;
+  RETURN status
+END RenderWithin;
+
+(** Makes the whole page. Ok, NotCompiled, MissingValue, WrongKind, UnsafeURL, OutputLimit, StepLimit, or what `Check` gives.
+    `at` is the place in the template, or -1. `text` changes only on Ok.
+
+    A link that a value makes unsafe does not stop the page, and **the status is Ok**. The colon of javascript:alert(1) becomes
+    %3A, so the link leads nowhere, and so does a slash or an @ that would lead to another host. `RenderWithin` tells how many there were. `HasSafeScheme` finds such a value earlier.
+    UnsafeURL is left for a template whose own text gives the scheme, put together from several blocks. *)
+PROCEDURE Render*(template: Template; values: Values; VAR text: STRING; VAR at: INTEGER): INTEGER;
+VAR limits: Limits; links: Links;
+BEGIN
+  Defaults(limits);
+  RETURN RenderWithin(template, values, limits, text, links, at)
+END Render;
+END Template.

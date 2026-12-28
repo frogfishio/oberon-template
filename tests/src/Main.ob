@@ -1,0 +1,675 @@
+MODULE Main;
+IMPORT T := Template, Bytes, Text;
+
+VAR v: T.Values;    (* the values that Out and Plain render *)
+
+PROCEDURE Problem(status, at: INTEGER): STRING;
+BEGIN
+  RETURN "!" + Text.FromInt(status) + "@" + Text.FromInt(at)
+END Problem;
+
+(* The page, or "?status@at" from Compile, or "!status@at" from Render. *)
+PROCEDURE Show(source: STRING; html: BOOLEAN): STRING;
+VAR page: T.Template; text: STRING; status, at: INTEGER;
+BEGIN
+  text := "before"; at := 99;
+  IF html THEN status := T.Compile(source, page, at) ELSE status := T.CompilePlainText(source, page, at) END;
+  IF status # T.Ok THEN
+    ASSERT(T.Render(page, v, text, at) = T.NotCompiled);
+    ASSERT((at = -1) & (text = "before"));
+    IF html THEN status := T.Compile(source, page, at) ELSE status := T.CompilePlainText(source, page, at) END;
+    text := "?" + Problem(status, at)
+  ELSE
+    ASSERT(at = -1);
+    status := T.Render(page, v, text, at);
+    IF status # T.Ok THEN ASSERT(text = "before"); text := Problem(status, at)
+    ELSE ASSERT(at = -1)
+    END
+  END;
+  RETURN text
+END Show;
+
+PROCEDURE Out(source: STRING): STRING;
+BEGIN
+  RETURN Show(source, TRUE)
+END Out;
+
+PROCEDURE Plain(source: STRING): STRING;
+BEGIN
+  RETURN Show(source, FALSE)
+END Plain;
+
+PROCEDURE Refused(source: STRING; status, at: INTEGER): BOOLEAN;
+BEGIN
+  RETURN Show(source, TRUE) = "?" + Problem(status, at)
+END Refused;
+
+(* Render href="{{u}}" with u set to url. *)
+PROCEDURE Link(url: STRING): STRING;
+VAR text: STRING;
+BEGIN
+  T.Set(v, "u", url);
+  text := Out("<a href=\"{{u}}\">");
+  RETURN text
+END Link;
+
+PROCEDURE Href(url: STRING): STRING;
+VAR text: STRING;
+BEGIN
+  text := Out("<a href=\"" + url + "\">");
+  IF Text.RemovePrefix(text, "<a href=\"", text) & Text.RemoveSuffix(text, "\">", text) THEN END;
+  RETURN text
+END Href;
+
+PROCEDURE Escaping;
+BEGIN
+  T.Reset(v); T.Set(v, "x", "<a b=\"c\" d='e'>&amp;");
+  (* Expected text: Python 3.9, html.escape(value). *)
+  ASSERT(Out("{{x}}") = "&lt;a b=&quot;c&quot; d=&#x27;e&#x27;&gt;&amp;amp;");
+  ASSERT(Out("<p title=\"{{x}}\">") = "<p title=\"&lt;a b=&quot;c&quot; d=&#x27;e&#x27;&gt;&amp;amp;\">");
+  ASSERT(Out("<p title='{{x}}'>") = "<p title='&lt;a b=&quot;c&quot; d=&#x27;e&#x27;&gt;&amp;amp;'>");
+  ASSERT(Out("<title>{{x}}</title>") = "<title>&lt;a b=&quot;c&quot; d=&#x27;e&#x27;&gt;&amp;amp;</title>");
+  ASSERT(Out("<TextArea>{{x}}</tEXTAREA >") = "<TextArea>&lt;a b=&quot;c&quot; d=&#x27;e&#x27;&gt;&amp;amp;</tEXTAREA >");
+  ASSERT(Plain("<p title={{x}}>") = "<p title=<a b=\"c\" d='e'>&amp;>");
+  T.Set(v, "x", "é€\u{1d11e}\0\r\n{{x}}");
+  ASSERT(Out("{{x}}é") = "é€\u{1d11e}\0\r\n{{x}}é");
+  ASSERT(Out("") = ""); ASSERT(Out("plain & simple < text") = "plain & simple < text");
+  ASSERT(Out("a < {{x}}") = "a < é€\u{1d11e}\0\r\n{{x}}");
+  ASSERT(Out("<!DOCTYPE html><!-- c - -> --><? pi ><!x></ bogus></>{{x}}") = "<!DOCTYPE html><!-- c - -> --><? pi ><!x></ bogus></>é€\u{1d11e}\0\r\n{{x}}")
+END Escaping;
+
+PROCEDURE Places;
+BEGIN
+  T.Reset(v); T.Set(v, "x", "1");
+  ASSERT(Refused("<script>{{x}}</script>", T.UnsafeElement, 8));
+  ASSERT(Refused("<STYLE>{{x}}</STYLE>", T.UnsafeElement, 7));
+  ASSERT(Refused("<script></scriptx>{{x}}", T.UnsafeElement, 18));
+  ASSERT(Refused("<script></ script>{{x}}", T.UnsafeElement, 18));
+  ASSERT(Refused("<iframe>{{x}}</iframe>", T.UnsafeElement, 8));
+  ASSERT(Refused("<noscript><p>{{x}}</p></noscript>", T.UnsafeElement, 13));
+  ASSERT(Refused("<!-- {{x}} -->", T.UnsafeComment, 5));
+  ASSERT(Refused("<!doctype {{x}}>", T.UnsafeComment, 10));
+  ASSERT(Refused("<!{{x}}>", T.UnsafeComment, 2));
+  ASSERT(Refused("<?{{x}}>", T.UnsafeComment, 2));
+  ASSERT(Refused("</ {{x}}>", T.UnsafeComment, 3));
+  ASSERT(Refused("<{{x}}>", T.UnsafeName, 1));
+  ASSERT(Refused("</{{x}}>", T.UnsafeName, 2));
+  ASSERT(Refused("<a{{x}}>", T.UnsafeName, 2));
+  ASSERT(Refused("<a {{x}}>", T.UnsafeName, 3));
+  ASSERT(Refused("<a/{{x}}>", T.UnsafeName, 3));
+  ASSERT(Refused("<a title{{x}}=\"\">", T.UnsafeName, 8));
+  ASSERT(Refused("<a title {{x}}>", T.UnsafeName, 9));
+  ASSERT(Refused("<a title=\"\"{{x}}>", T.UnsafeName, 11));
+  ASSERT(Refused("</a {{x}}>", T.UnsafeName, 4));
+  ASSERT(Refused("<title></{{x}}title>", T.UnsafeName, 9));
+  ASSERT(Refused("<title></{{! gone }}ti{{x}}tle>", T.UnsafeName, 22));
+  ASSERT(Refused("<a title={{x}}>", T.UnsafeUnquoted, 9));
+  ASSERT(Refused("<a title= {{x}}>", T.UnsafeUnquoted, 10));
+  ASSERT(Refused("<a title=a{{x}}>", T.UnsafeUnquoted, 10));
+  ASSERT(Refused("<a title=a/{{x}}>", T.UnsafeUnquoted, 11));
+  ASSERT(Refused("<a title=a`b>", T.Markup, 10)); ASSERT(Refused("<a title=`{{x}}`>", T.Markup, 9));
+  ASSERT(Refused("<a href=/\"{{x}}\">", T.Markup, 9)); ASSERT(Refused("<a href==>", T.Markup, 8));
+  (* A vertical tab and a no-break space are not spaces in HTML. *)
+  ASSERT(Refused("<a\u{b}title=\"{{x}}\">", T.Markup, 2)); ASSERT(Refused("<a b\u{a0}title=\"{{x}}\">", T.Markup, 4));
+  ASSERT(Refused("<a onclick=\"{{x}}\">", T.UnsafeAttribute, 12));
+  ASSERT(Refused("<a/ONCLICK = '{{x}}'>", T.UnsafeAttribute, 14));
+  ASSERT(Refused("<a title=\"\"onclick=\"{{x}}\">", T.UnsafeAttribute, 20));
+  ASSERT(Refused("<a\nonclick\n=\n\"{{x}}\">", T.UnsafeAttribute, 14));
+  ASSERT(Refused("<a style=\"color:{{x}}\">", T.UnsafeAttribute, 16));
+  ASSERT(Refused("<a data-on-load=\"{{x}}\">", T.UnsafeAttribute, 17));
+  ASSERT(Refused("<a @click=\"{{x}}\">", T.UnsafeAttribute, 11));
+  ASSERT(Refused("<img srcset=\"{{x}}\">", T.UnsafeAttribute, 13));
+  ASSERT(Refused("<iframe src=\"{{x}}\"></iframe>", T.UnsafeAttribute, 13)); ASSERT(Refused("<iframe\nSRC='{{x}}'></iframe>", T.UnsafeAttribute, 13));
+  ASSERT(Refused("<iframe srcdoc=\"{{x}}\"></iframe>", T.UnsafeAttribute, 16));
+  ASSERT(Refused("<script src=\"{{x}}\"></script>", T.UnsafeAttribute, 13));
+  ASSERT(Refused("<base href=\"{{x}}\">", T.UnsafeAttribute, 12));
+  ASSERT(Refused("<object data=\"{{x}}\">", T.UnsafeAttribute, 14));
+  ASSERT(Refused("<svg><set to=\"{{x}}\"/></svg>", T.UnsafeAttribute, 14));
+  ASSERT(Refused("<svg><use href=\"{{x}}\"/></svg>", T.UnsafeAttribute, 16));
+  ASSERT(Refused("<meta content=\"{{x}}\" http-equiv=refresh>", T.UnsafeAttribute, 15));
+  ASSERT(Refused("<meta http-equiv=refresh content=\"{{x}}\">", T.UnsafeAttribute, 34));
+  ASSERT(Refused("<link href=\"{{x}}\">", T.UnsafeAttribute, 12));
+  ASSERT(Refused("<link rel=stylesheet href=\"{{x}}\">", T.UnsafeAttribute, 27));
+  ASSERT(Refused("<link rel=\"alternate stylesheet\" href=\"{{x}}\">", T.UnsafeAttribute, 39));
+  ASSERT(Refused("<p>&{{x}}", T.UnsafeReference, 4));
+  ASSERT(Refused("<p>&#{{x}};", T.UnsafeReference, 5));
+  ASSERT(Refused("<p title=\"&am{{x}}\">", T.UnsafeReference, 13));
+  ASSERT(Refused("<title>&{{x}}</title>", T.UnsafeReference, 8));
+  ASSERT(Out("<p>a & {{x}} &amp;{{x}} &#65;{{x}}") = "<p>a & 1 &amp;1 &#65;1");
+  ASSERT(Out("<script nonce=\"{{x}}\">a<b && c</script>{{x}}") = "<script nonce=\"1\">a<b && c</script>1");
+  ASSERT(Out("<style>a{}</style ><xmp></xmp>{{x}}") = "<style>a{}</style ><xmp></xmp>1");
+  ASSERT(Out("<meta name=a content=\"{{x}}\"><link href='{{x}}' rel='canonical'>") = "<meta name=a content=\"1\"><link href='1' rel='canonical'>");
+  ASSERT(Out("<p class='{{x}} b{{x}}' data-id=\"{{x}}\" aria-label=\"{{x}}\"/>") = "<p class='1 b1' data-id=\"1\" aria-label=\"1\"/>");
+  ASSERT(Out("<svg viewBox=\"0 0 {{x}} 9\"><title>{{x}}</title><g><path d=\"{{x}}\"/></g></svg>") = "<svg viewBox=\"0 0 1 9\"><title>1</title><g><path d=\"1\"/></g></svg>")
+END Places;
+
+(* Pages whose reading depends on more than the characters so far. *)
+PROCEDURE Confusing;
+BEGIN
+  ASSERT(Refused("<p title=\"\" title=\"\">", T.Markup, 17));
+  ASSERT(Refused("<p \"a\">", T.Markup, 3));
+  ASSERT(Refused("<p a=\"b\"\">", T.Markup, 8));
+  ASSERT(Refused("<p =a>", T.Markup, 3));
+  ASSERT(Refused("<p a=>", T.Markup, 5));
+  ASSERT(Refused("<p <b>", T.Markup, 3));
+  ASSERT(Refused("</a title=\"\">", T.Markup, 4)); ASSERT(Refused("<script></script/>", T.Markup, 16));
+  ASSERT(Refused("<p\0>", T.Markup, 2)); ASSERT(Refused("a\0b{{x}}", T.Markup, 1)); ASSERT(Refused("<a title=\0>", T.Markup, 9));
+  ASSERT(Out("<svg><desc><p>{{x}}</p></desc><g/></svg>") = "<svg><desc><p>1</p></desc><g/></svg>"); ASSERT(Refused("<svg><desc><g/></desc></svg>", T.Markup, 14));
+  ASSERT(Refused("<!-->", T.Markup, 4));
+  ASSERT(Refused("<!--->", T.Markup, 5));
+  ASSERT(Refused("<!-- --!>", T.Markup, 8));
+  ASSERT(Refused("<![CDATA[x]]>", T.Markup, 2));
+  ASSERT(Refused("<plaintext>", T.Markup, 10));
+  ASSERT(Refused("<title><b></title>", T.Markup, 8));
+  ASSERT(Refused("<script><!--<script></script>", T.Markup, 19));
+  ASSERT(Refused("<svg><style><a></style></svg>", T.Markup, 13));
+  ASSERT(Refused("<svg><title/></svg>", T.Markup, 12));
+  ASSERT(Refused("<svg><g></svg>", T.Markup, 13));
+  ASSERT(Refused("<svg><foreignObject><div/></foreignObject></svg>", T.Markup, 25));
+  ASSERT(Refused("<math><mtext><b/></mtext></math>", T.Markup, 16));
+  ASSERT(Refused("<select><style><a></style></select>", T.Markup, 16));
+  ASSERT(Refused("<noscript><a title=\"</noscript>\"></noscript>", T.Markup, 20));
+  ASSERT(Refused("<noscript><!-- </noscript> --></noscript>", T.Markup, 15));
+  ASSERT(Refused("<noscript><style></noscript></style></noscript>", T.Markup, 27));
+  ASSERT(Refused("<noscript><noscript></noscript></noscript>", T.Markup, 19));
+  ASSERT(Out("<noscript><style>a{}</style><img src=x></noscript>") = "<noscript><style>a{}</style><img src=x></noscript>");
+  ASSERT(Out("<!--[if !IE]><!-->x<!--<![endif]-->") = "<!--[if !IE]><!-->x<!--<![endif]-->");
+  (* Nothing may be left open. *)
+  ASSERT(Refused("x<", T.Truncated, 1)); ASSERT(Refused("x<a href=\"b\"", T.Truncated, 1));
+  ASSERT(Refused("x<!-- ", T.Truncated, 1)); ASSERT(Refused("x<script>y", T.Truncated, 1));
+  ASSERT(Refused("<svg>", T.Truncated, 0)); ASSERT(Refused("<noscript>", T.Truncated, 0))
+END Confusing;
+
+PROCEDURE URLs;
+BEGIN
+  T.Reset(v);
+  ASSERT(Link("https://h/?a=1&b=2") = "<a href=\"https://h/?a=1&amp;b=2\">");
+  ASSERT(Link("HTTP://h") = "<a href=\"HTTP://h\">"); ASSERT(Link("mailto:a@b") = "<a href=\"mailto:a@b\">");
+  ASSERT(Link("") = "<a href=\"\">"); ASSERT(Link("a/b:c") = "<a href=\"a/b:c\">");
+  ASSERT(Link("//h/x") = "<a href=\"//h/x\">"); ASSERT(Link("?q=a:b") = "<a href=\"?q=a:b\">");
+  ASSERT(Link("#javascript:") = "<a href=\"#javascript:\">"); ASSERT(Link("é:x") = "<a href=\"é:x\">");
+  ASSERT(Link("javascript:alert(1)") = "<a href=\"javascript%3Aalert(1)\">");
+  ASSERT(Link("JaVaScRiPt:alert(1)") = "<a href=\"JaVaScRiPt%3Aalert(1)\">");
+  ASSERT(Link("\n java\tscr\nipt\r:alert(1)") = "<a href=\"\n java\tscr\nipt\r%3Aalert(1)\">");
+  ASSERT(Link("\0\u{1f} javascript:alert(1)") = "<a href=\"\0\u{1f} javascript%3Aalert(1)\">");
+  ASSERT(Link("data:text/html,x") = "<a href=\"data%3Atext/html,x\">"); ASSERT(Link("tel:1") = "<a href=\"tel%3A1\">");
+  ASSERT(Link("httpsx:y") = "<a href=\"httpsx%3Ay\">"); ASSERT(Link("httphttps:y") = "<a href=\"httphttps%3Ay\">");
+  ASSERT(Link("mailtomailto:y") = "<a href=\"mailtomailto%3Ay\">"); ASSERT(Link("h.t-t+p:y") = "<a href=\"h.t-t+p%3Ay\">");
+  T.Set(v, "a", "java"); T.Set(v, "b", "script:x"); T.Set(v, "j", "javascript"); T.Set(v, "e", "");
+  (* A scheme split over several values, or over a value and the page. *)
+  ASSERT(Out("<a href=\"{{a}}{{b}}\">") = "<a href=\"javascript%3Ax\">");
+  ASSERT(Out("<a href=\"{{e}}{{a}}{{! }}{{b}}\">") = "<a href=\"javascript%3Ax\">");
+  ASSERT(Out("<a href=\"{{j}}:x\">") = "<a href=\"javascript%3Ax\">");
+  ASSERT(Out("<a href=\"java{{b}}\">") = "<a href=\"javascript%3Ax\">");
+  ASSERT(Out("<a href=\"{{#if a}}{{a}}{{/if}}{{b}}\">") = "<a href=\"javascript%3Ax\">");
+  ASSERT(Refused("<a href=\"{{#if a}}javascript:{{/if}}{{a}}\">", T.UnsafeURL, 36));
+  ASSERT(Refused("<a href=\"{{#if e}}x{{else}}sms:{{/if}}{{a}}\">", T.UnsafeURL, 38));
+  (* Blocks make this scheme together. The value would come behind it, so there is no page. *)
+  ASSERT(Out("<a href=\"{{#if a}}java{{/if}}script:{{a}}\">") = Problem(T.UnsafeURL, 36));
+  ASSERT(Out("<a href=\"{{e}}javascript:x\">") = "<a href=\"javascript%3Ax\">");
+  ASSERT(Out("<a href=\"/{{a}}{{b}}\">") = "<a href=\"/javascript:x\">");
+  ASSERT(Out("<a href=\"{{a}}&amp;{{b}}\">") = "<a href=\"java&amp;script:x\">");
+  ASSERT(Out("<a href='http:{{b}}' data-href=\"{{a}}\">") = "<a href='http:script:x' data-href=\"java\">");
+  (* Each URL is judged alone. *)
+  ASSERT(Out("<a href=\"{{a}}\" cite=\"{{a}}\">") = "<a href=\"java\" cite=\"java\">");
+  ASSERT(Out("<a href=\"/\" cite=\"{{j}}:x\">") = "<a href=\"/\" cite=\"javascript%3Ax\">");
+  ASSERT(Out("<a href=\"javascript:void(0)\">{{a}}") = "<a href=\"javascript:void(0)\">java");
+  ASSERT(Refused("<a href=\"javascript:{{a}}\">", T.UnsafeURL, 20));
+  ASSERT(Refused("<a href=\"&#106;ava{{b}}\">", T.UnsafeReference, 18));
+  ASSERT(Refused("<a href=\"{{j}}&#58;x\">", T.UnsafeReference, 18));
+  ASSERT(Refused("<a href=\"{{j}}&#58\">", T.UnsafeReference, 18));
+  ASSERT(Refused("<a href=\"{{j}}&colon;x\">", T.UnsafeReference, 20));
+  ASSERT(Out("<a href=\"/&#58;{{b}}\">") = "<a href=\"/&#58;script:x\">")
+END URLs;
+
+(* text with these four characters as the page has them. *)
+PROCEDURE InPage(text: STRING): STRING;
+VAR s: STRING;
+BEGIN
+  ASSERT(Text.Replace(text, "&", "&amp;", s)); ASSERT(Text.Replace(s, "<", "&lt;", s)); ASSERT(Text.Replace(s, ">", "&gt;", s));
+  RETURN s
+END InPage;
+
+(* Cut a bad address in every way into three pieces, each written by the template or given as a value. bad is where its colon
+   stands. *)
+PROCEDURE Cuts(address: STRING; bad: INTEGER);
+VAR piece: ARRAY 3 OF STRING; source, want, page, head, tail: STRING; i, j, k, who, from, colon: INTEGER; before, after: BOOLEAN;
+BEGIN
+  ASSERT((address[bad] = ":") & Text.Substr(address, 0, bad, head) & Text.Substr(address, bad + 1, LEN(address) - bad - 1, tail));
+  want := "<a href=\"" + InPage(head) + "%3A" + InPage(tail) + "\">";
+  FOR i := 0 TO LEN(address) DO
+    FOR j := i TO LEN(address) DO
+      ASSERT(Text.Substr(address, 0, i, piece[0]) & Text.Substr(address, i, j - i, piece[1]) & Text.Substr(address, j, LEN(address) - j, piece[2]));
+      colon := 0; from := 0; WHILE from + LEN(piece[colon]) <= bad DO from := from + LEN(piece[colon]); INC(colon) END;
+      FOR who := 1 TO 7 DO
+        source := "<a href=\""; before := FALSE; after := FALSE;
+        FOR k := 0 TO 2 DO
+          IF ODD(ASR(who, k)) THEN
+            source := source + "{{p" + Text.FromInt(k) + "}}"; T.Set(v, "p" + Text.FromInt(k), piece[k]);
+            before := before OR (k <= colon); after := after OR (k > colon)
+          ELSE source := source + InPage(piece[k])
+          END
+        END;
+        page := Out(source + "\">");
+        IF before THEN ASSERT(page = want) ELSE ASSERT(after & Text.StartsWith(page, "?!" + Text.FromInt(T.UnsafeURL) + "@")) END
+      END
+    END
+  END
+END Cuts;
+
+PROCEDURE Schemes;
+VAR i: INTEGER; s, a, b: STRING;
+BEGIN
+  T.Reset(v);
+  Cuts("javascript:x(1)", 10); Cuts("JAVAscript:b(c)", 10); Cuts("data:text/html,&", 4); Cuts(" \tdA\r\nta:x", 8);
+  (* A tab, a line end or another control character anywhere before the colon. *)
+  FOR i := 0 TO 10 DO
+    ASSERT(Text.Substr("javascript:x", 0, i, a) & Text.Substr("javascript:x", i, 12 - i, b));
+    Cuts(a + "\t" + b, 11); Cuts(a + "\n" + b, 11); Cuts(a + "\r" + b, 11)
+  END;
+  (* An ampersand of the template ends the scheme, and no other reference may stand where the scheme is open. *)
+  FOR i := 0 TO 10 DO
+    ASSERT(Text.Substr("javascript:x", 0, i, a) & Text.Substr("javascript:x", i, 12 - i, b)); T.Set(v, "a", a); T.Set(v, "b", b);
+    ASSERT(Out("<a href=\"{{a}}&amp;{{b}}\">") = "<a href=\"" + a + "&amp;" + b + "\">");
+    s := Out("<a href=\"{{a}}&Tab;{{b}}\">"); ASSERT(Text.StartsWith(s, "?!" + Text.FromInt(T.UnsafeReference) + "@"));
+    s := Out("<a href=\"{{a}}&#10;{{b}}\">"); ASSERT(Text.StartsWith(s, "?!" + Text.FromInt(T.UnsafeReference) + "@"))
+  END;
+  ASSERT(T.HasSafeScheme("") & T.HasSafeScheme("/a:b") & T.HasSafeScheme("a/b:c") & T.HasSafeScheme("?a:b") & T.HasSafeScheme("HTTPS://h"));
+  ASSERT(T.HasSafeScheme("mailto:a@b") & T.HasSafeScheme("//evil.example") & T.HasSafeScheme("http:x") & T.HasSafeScheme("javascript"));
+  ASSERT(~T.HasSafeScheme("javascript:x") & ~T.HasSafeScheme("\0 Java\tScript:") & ~T.HasSafeScheme("www.example.org:8080/me") & ~T.HasSafeScheme("tel:1"))
+END Schemes;
+
+(* A value may not choose another host than the template's own text. *)
+PROCEDURE Hosts;
+BEGIN
+  T.Reset(v); T.Set(v, "x", "/evil.example"); T.Set(v, "y", "\\evil.example"); T.Set(v, "t", "\t/evil.example"); T.Set(v, "u", "@evil.example");
+  T.Set(v, "e", ""); T.Set(v, "h", "a@b.example"); T.Set(v, "s", "/"); T.Set(v, "p", "a/b//c@d");
+  ASSERT(Href("/{{x}}") = "/%2Fevil.example"); ASSERT(Href("/{{y}}") = "/%5Cevil.example"); ASSERT(Href("\\{{x}}") = "\\%2Fevil.example");
+  ASSERT(Href("/{{t}}") = "/\t%2Fevil.example"); ASSERT(Href("/{{e}}{{x}}") = "/%2Fevil.example"); ASSERT(Href("{{e}}/{{x}}") = "/%2Fevil.example");
+  ASSERT(Href("/{{#if x}}{{x}}{{/if}}") = "/%2Fevil.example"); ASSERT(Href("/{{s}}{{s}}h") = "/%2F/h");
+  (* Two slashes are a host only where one piece of text has both. An empty value, a missing one and a block are pieces too. *)
+  T.Set(v, "w", "\t"); T.Set(v, "g", "evil.example"); T.SetList(v, "none");
+  ASSERT(Href("/{{e}}/{{g}}") = "/%2Fevil.example"); ASSERT(Href("/{{w}}/{{g}}") = "/\t%2Fevil.example"); ASSERT(Href("/{{no?}}/{{g}}") = "/%2Fevil.example");
+  ASSERT(Href("{{e}}/{{e}}/{{g}}") = "/%2Fevil.example"); ASSERT(Href("\\{{e}}\\{{g}}") = "\\%5Cevil.example"); ASSERT(Href("/{{e}}\t\\{{g}}") = "/\t%5Cevil.example");
+  ASSERT(Href("/{{#if no?}}{{no}}{{/if}}/{{g}}") = "/%2Fevil.example"); ASSERT(Href("/{{#each none}}x{{/each}}/{{g}}") = "/%2Fevil.example");
+  ASSERT(Href("{{#if x}}/{{/if}}/{{g}}") = "/%2Fevil.example"); ASSERT(Href("/{{! note }}/{{g}}") = "//evil.example");
+  ASSERT(Href("{{s}}/{{g}}") = "/%2Fevil.example"); ASSERT(Href("{{s}}{{x}}") = "/%2Fevil.example"); ASSERT(Href("{{s}}{{e}}{{x}}{{x}}") = "/%2Fevil.example/evil.example");
+  T.Set(v, "r", "/a"); ASSERT(Href("/{{e}}{{r}}/{{g}}") = "/%2Fa/evil.example"); ASSERT(Href("/{{h}}/{{e}}/{{g}}") = "/a@b.example//evil.example");
+  ASSERT(Href("/.{{x}}") = "/./evil.example"); ASSERT(Href("..{{x}}") = "../evil.example"); ASSERT(Href("/{{e}} /{{g}}") = "/ /evil.example");
+  (* Browsers skip more than two slashes, so an empty host makes one of what comes next. *)
+  ASSERT(Href("https://{{e}}/{{g}}") = "https://%2Fevil.example"); ASSERT(Href("//{{no?}}/{{g}}") = "//%2Fevil.example"); ASSERT(Href("https:\\\\{{e}}\\{{g}}") = "https:\\\\%5Cevil.example");
+  ASSERT(Href("http://{{e}}{{x}}/{{u}}") = "http://%2Fevil.example/@evil.example"); ASSERT(Href("https:{{s}}{{x}}") = "https:/%2Fevil.example");
+  ASSERT(Href("https://{{e}}/@{{g}}/@") = "https://%2F%40evil.example/@"); ASSERT(Href("https://{{e}}/{{g}}@h") = "https://%2Fevil.example%40h");
+  T.Set(v, "blank", "\u{1} \n"); ASSERT(Href("\u{1f} /{{e}}/{{g}}") = "\u{1f} /%2Fevil.example"); ASSERT(Href("{{blank}}/{{e}}/{{g}}") = "\u{1} \n/%2Fevil.example");
+  ASSERT(Out("<form action=\"/{{e}}/{{g}}\"><button formaction='/{{e}}/{{g}}'><img src=\"/{{e}}/{{g}}\"><q cite=\"/{{e}}/{{g}}\"><video poster=\"/{{e}}/{{g}}\">")
+    = "<form action=\"/%2Fevil.example\"><button formaction='/%2Fevil.example'><img src=\"/%2Fevil.example\"><q cite=\"/%2Fevil.example\"><video poster=\"/%2Fevil.example\">");
+  ASSERT(Out("<svg><a xlink:href=\"/{{e}}/{{g}}\"></a></svg><link rel=canonical href=\"/{{e}}/{{g}}\">") = "<svg><a xlink:href=\"/%2Fevil.example\"></a></svg><link rel=canonical href=\"/%2Fevil.example\">");
+  (* The template's own references, too. What is written stays, and the link has no host. *)
+  ASSERT(Href("/{{e}}&#47;{{g}}") = "/&#47;%2Fevil.example"); ASSERT(Href("/{{e}}&#x2fg/{{g}}") = "/&#x2f%2Fg/evil.example"); ASSERT(Href("/{{e}}&bsol;{{g}}") = "/&bsol;%2Fevil.example");
+  ASSERT(Href("/{{e}}&#0047@{{g}}") = "/&#0047%2F%40evil.example"); ASSERT(Href("https://{{e}}/&#64;{{g}}") = "https://%2F&#64;%2Fevil.example");
+  ASSERT(Href("https://{{e}}/&commat;{{g}}") = "https://%2F&commat;%2Fevil.example"); ASSERT(Href("/{{e}}&amp;/{{g}}") = "/&amp;/evil.example"); ASSERT(Href("/{{e}}&sol=/{{g}}") = "/&sol=/evil.example");
+
+  ASSERT(Href("https://good.example{{u}}") = "https://good.example%40evil.example"); ASSERT(Href("//good.example{{u}}") = "//good.example%40evil.example");
+  ASSERT(Href("https:\\\\good.example:80{{u}}{{u}}") = "https:\\\\good.example:80%40evil.example%40evil.example");
+  ASSERT(Href("http://a{{e}}{{u}}") = "http://a%40evil.example");
+  (* A browser takes the last @ of a host, so each one counts. *)
+  T.Set(v, "two", "@a@evil.example"); ASSERT(Href("https://good.example{{two}}") = "https://good.example%40a%40evil.example");
+  T.Set(v, "base", "https://good.example"); ASSERT(Href("{{base}}{{u}}") = "https://good.example%40evil.example"); ASSERT(Href("{{base}}/{{e}}/{{g}}") = "https://good.example//evil.example");
+  ASSERT(Href("https://h&bsol;{{u}}") = "https://h&bsol;@evil.example"); ASSERT(Href("https://h&quest=1{{u}}") = "https://h&quest=1%40evil.example");
+  (* Where the template leaves it open, the value decides. *)
+  ASSERT(Href("{{x}}") = "/evil.example"); T.Set(v, "x", "//evil.example"); ASSERT(Href("{{e}}{{x}}") = "//evil.example"); T.Set(v, "x", "/evil.example"); ASSERT(Href("https://{{h}}/") = "https://a@b.example/");
+  ASSERT(Href("//{{h}}") = "//a@b.example"); ASSERT(Href("https:{{no?}}//{{g}}") = "https://evil.example"); ASSERT(Href("{{#if x}}https:{{/if}}//{{g}}{{x}}") = "https://evil.example/evil.example");
+  ASSERT(Href("/{{p}}") = "/a/b//c@d"); ASSERT(Href("/a{{x}}") = "/a/evil.example"); ASSERT(Href("https://h/{{x}}{{u}}") = "https://h//evil.example@evil.example");
+  ASSERT(Href("https://h{{x}}{{u}}") = "https://h/evil.example@evil.example"); ASSERT(Href("https://{{h}}@h") = "https://a@b.example@h");
+  ASSERT(Href("mailto:{{h}}") = "mailto:a@b.example"); ASSERT(Href("a{{x}}{{u}}") = "a/evil.example@evil.example")
+END Hosts;
+
+(* Browsers drop a tab, LF and CR anywhere in an address. bad is where the character stands that moves the host. The value
+   comes in two parts, cut at each place. before is the template's own text. *)
+PROCEDURE Dropped(before, value: STRING; bad: INTEGER);
+VAR i: INTEGER; a, b, head, tail, code: STRING;
+BEGIN
+  ASSERT(Text.Substr(value, 0, bad, head) & Text.Substr(value, bad + 1, LEN(value) - bad - 1, tail));
+  IF value[bad] = "/" THEN code := "%2F" ELSIF value[bad] = "\\" THEN code := "%5C" ELSE ASSERT(value[bad] = "@"); code := "%40" END;
+  FOR i := 0 TO LEN(value) DO
+    ASSERT(Text.Substr(value, 0, i, a) & Text.Substr(value, i, LEN(value) - i, b)); T.Set(v, "a", a); T.Set(v, "b", b);
+    ASSERT(Href(before + "{{a}}{{b}}") = before + head + code + tail)
+  END
+END Dropped;
+
+PROCEDURE Gaps;
+VAR i, k: INTEGER; gap, before: STRING;
+BEGIN
+  T.Reset(v);
+  FOR i := 0 TO 5 DO
+    CASE i OF 0: gap := "" | 1: gap := "\t" | 2: gap := "\n" | 3: gap := "\r" | 4: gap := "\r\n\t" | 5: gap := "\t\t" END;
+    FOR k := 0 TO 7 DO
+      CASE k OF
+        0: before := "/" | 1: before := "\\" | 2: before := " \t/" | 3: before := "\u{1f}/\n" | 4: before := "/&Tab;" | 5: before := "/&#9;&#x0A;"
+      | 6: before := "/&NewLine;" | 7: before := "/&#0013\r"
+      END;
+      Dropped(before, gap + "/evil.example/@", LEN(gap)); Dropped(before, gap + "\\evil.example", LEN(gap))
+    END;
+    FOR k := 0 TO 4 DO
+      CASE k OF 0: before := "https://good.example" | 1: before := "ht\ttp:\n//good.example\t" | 2: before := "/\t/good.example:80" | 3: before := "https:&#47;&sol;good.example" | 4: before := "//good.example&Tab;" END;
+      Dropped(before, gap + "@evil.example/@", LEN(gap)); Dropped(before, gap + "x:y" + gap + "@evil.example", 2 * LEN(gap) + 3)
+    END
+  END;
+  (* However long the text before it is, the template's own // stays. *)
+  T.Set(v, "x", "evil.example"); FOR i := 1024 - 8 TO 1024 + 2 DO ASSERT(Text.Repeat(" ", i, gap)); ASSERT(Href(gap + "//h.example/{{x}}") = gap + "//h.example/evil.example") END;
+  (* Other references are characters like any other. *)
+  T.Set(v, "x", "/evil.example"); ASSERT(Text.Repeat("0", 50, gap)); ASSERT(Href("/&#" + gap + "9;{{x}}") = "/&#" + gap + "9;%2Fevil.example");
+  ASSERT(Href("/&amp;{{x}}") = "/&amp;/evil.example"); ASSERT(Href("/&#65;{{x}}") = "/&#65;/evil.example");
+  ASSERT(Href("/&Tab;a{{x}}") = "/&Tab;a/evil.example"); T.Set(v, "x", "@evil.example"); ASSERT(Href("https://h&#47;{{x}}") = "https://h&#47;@evil.example")
+END Gaps;
+
+(* What a program learns of the links that were changed. *)
+PROCEDURE Changed;
+VAR page: T.Template; limits: T.Limits; links: T.Links; row: T.Values; text, long: STRING; at, i: INTEGER;
+BEGIN
+  T.Defaults(limits); T.Reset(v); T.SetList(v, "l"); links.changed := 7;
+  FOR i := 1 TO 5 DO
+    T.Reset(row); T.Set(row, "x", "/"); IF i = 3 THEN T.Set(row, "x", "javascript:é") ELSIF i = 4 THEN T.Set(row, "x", "sms:4") END; T.Add(v, "l", row)
+  END;
+  ASSERT(T.Compile("{{#each l}}<a href=\"{{x}}\">{{/each}}", page, at) = T.Ok);
+  ASSERT((T.RenderWithin(page, v, limits, text, links, at) = T.Ok) & (at = -1));
+  ASSERT(text = "<a href=\"/\"><a href=\"/\"><a href=\"javascript%3Aé\"><a href=\"sms%3A4\"><a href=\"/\">");
+  ASSERT((links.changed = 2) & (links.at = 20) & (links.value = "javascript:é"));
+  ASSERT(T.Explain("{{#each l}}<a href=\"{{x}}\">", T.UnsafeURL, links.at) = "line 1, column 21: {{x}}: the link would get a scheme other than http, https and mailto, or a host that the template does not name");
+  (* The value in which it happened, or the last one before the template's own colon. An address counts once. *)
+  ASSERT(T.Compile("<a href=\"{{a}}{{b}}:\">", page, at) = T.Ok); T.Reset(v); T.Set(v, "a", "te"); T.Set(v, "b", "l");
+  ASSERT((T.RenderWithin(page, v, limits, text, links, at) = T.Ok) & (links.changed = 1) & (links.at = 14) & (links.value = "l"));
+  ASSERT(T.Compile("<a href=\"{{no?}}x:y\" cite=\"/{{b}}\">", page, at) = T.Ok);
+  ASSERT((T.RenderWithin(page, v, limits, text, links, at) = T.Ok) & (links.changed = 1) & (links.at = 9) & (links.value = ""));
+  (* Each link is looked at afresh. *)
+  T.Set(v, "b", "/evil.example"); ASSERT(T.Compile("<a href=\"/x/{{a}}\"><a href=\"/{{b}}\">", page, at) = T.Ok);
+  ASSERT((T.RenderWithin(page, v, limits, text, links, at) = T.Ok) & (text = "<a href=\"/x/te\"><a href=\"/%2Fevil.example\">") & (links.at = 29)); T.Set(v, "b", "l");
+  (* A host that comes of an empty value or of a block is that value's or block's doing. *)
+  T.Set(v, "g", "evil.example"); ASSERT(T.Compile("<a href=\"{{b}}://{{a}}/{{no?}}/{{g}}\"><a href=\"/{{no?}}/{{g}}\"><a href=\"/{{g}}\">", page, at) = T.Ok);
+  ASSERT((T.RenderWithin(page, v, limits, text, links, at) = T.Ok) & (links.changed = 2) & (links.at = 9) & (links.value = "l"));
+  T.Set(v, "b", "https"); ASSERT((T.RenderWithin(page, v, limits, text, links, at) = T.Ok) & (links.changed = 1) & (links.at = 48) & (links.value = ""));
+  ASSERT(T.Explain("<a href=\"/{{no?}}/{{g}}\">", T.UnsafeURL, 10) = "line 1, column 11: {{no?}}: the link would get a scheme other than http, https and mailto, or a host that the template does not name");
+  ASSERT(T.Compile("<a href=\"{{b}}://h/{{g}}\"><a href=\"/{{#if no?}}{{no}}/{{/if}}/{{g}}\">", page, at) = T.Ok);
+  ASSERT((T.RenderWithin(page, v, limits, text, links, at) = T.Ok) & (links.changed = 1) & (links.at = 36) & (links.value = ""));
+  (* A block before the value has no part in what the value does alone. *)
+  T.Set(v, "b", "/evil.example"); ASSERT(T.Compile("<a href=\"/{{#if no?}}{{/if}}{{b}}\">", page, at) = T.Ok);
+  ASSERT((T.RenderWithin(page, v, limits, text, links, at) = T.Ok) & (links.changed = 1) & (links.at = 28) & (links.value = "/evil.example"));
+  T.Set(v, "b", "b"); ASSERT(T.Compile("<a href=\"/{{b}}\">", page, at) = T.Ok);
+  ASSERT((T.RenderWithin(page, v, limits, text, links, at) = T.Ok) & (links.changed = 0) & (links.at = -1) & (links.value = ""));
+  (* A failure leaves links as they were. *)
+  links.changed := 7; limits.steps := 0; ASSERT((T.RenderWithin(page, v, limits, text, links, at) = T.StepLimit) & (links.changed = 7));
+  (* The value is whole, and characters of several bytes stay whole. *)
+  T.Defaults(limits); ASSERT(Text.Repeat("é€", 5000, long)); T.Set(v, "b", "x:" + long); ASSERT(T.Compile("<a href=\"{{b}}\">", page, at) = T.Ok);
+  ASSERT((T.RenderWithin(page, v, limits, text, links, at) = T.Ok) & (links.value = "x:" + long) & (text = "<a href=\"x%3A" + long + "\">"))
+END Changed;
+
+(* Zero is the only number that is false. *)
+PROCEDURE Numbers;
+VAR row: T.Values;
+BEGIN
+  T.Reset(v); T.SetInt(v, "zero", 0); T.SetInt(v, "one", 1); T.SetInt(v, "less", -1); T.Set(v, "text", "0"); T.SetInt(v, "was", 0); T.Set(v, "was", "0");
+  T.SetList(v, "rows"); T.SetInt(row, "n", 0); T.Add(v, "rows", row); T.SetInt(row, "n", 10); T.Add(v, "rows", row);
+  ASSERT(Out("{{#if zero}}a{{else}}b{{/if}}{{#if one}}c{{/if}}{{#if less}}d{{/if}}{{#if text}}e{{/if}}{{#if was}}f{{/if}}") = "bcdef");
+  ASSERT(Out("{{zero}} {{one}} {{less}} {{text}}") = "0 1 -1 0"); ASSERT(Out("{{#each rows}}{{#if n}}{{n}}{{else}}none of {{n}} {{/if}}{{/each}}") = "none of 0 10");
+  ASSERT(Out("<a href=\"/{{zero}}?{{zero}}\" title=\"{{zero}}\">") = "<a href=\"/0?0\" title=\"0\">"); ASSERT(Out("{{#each zero}}{{/each}}") = Problem(T.WrongKind, 0))
+END Numbers;
+
+(* Expected values: Python 3.9, urllib.parse.quote(value, safe=''). *)
+PROCEDURE Queries;
+BEGIN
+  T.Reset(v); T.Set(v, "q", "a&b=c"); T.Set(v, "s", "tel"); T.Set(v, "l", "l:5"); T.Set(v, "p", "/x?y&z"); T.SetFlag(v, "no", FALSE);
+  T.Set(v, "all", " !\"#$%&'()*+,-./09:;<=>?@AZ[\\]^_`az{|}~\r\n\0é€\u{1d11e}");
+  ASSERT(Out("<a href=\"/s?q={{q}}\">") = "<a href=\"/s?q=a%26b%3Dc\">");
+  ASSERT(Out("<a href=\"?{{all}}\">") = "<a href=\"?%20%21%22%23%24%25%26%27%28%29%2A%2B%2C-.%2F09%3A%3B%3C%3D%3E%3F%40AZ%5B%5C%5D%5E_%60az%7B%7C%7D~%0D%0A%00%C3%A9%E2%82%AC%F0%9D%84%9E\">");
+  ASSERT(Out("<a href='#{{q}}' title='?{{q}}'>?{{q}}") = "<a href='#a%26b%3Dc' title='?a&amp;b=c'>?a&amp;b=c");
+  (* Only the template's own text decides. *)
+  ASSERT(Out("<a href=\"{{p}}{{q}}\">") = "<a href=\"/x?y&amp;za&amp;b=c\">");
+  ASSERT(Out("<a href=\"{{p}}?{{q}}\">") = "<a href=\"/x?y&amp;z?a%26b%3Dc\">");
+  ASSERT(Out("<a href=\"/?\" cite=\"{{p}}\">") = "<a href=\"/?\" cite=\"/x?y&amp;z\">");
+  (* The same two characters written as references. *)
+  ASSERT(Out("<a href=\"/&#63;{{q}}\">") = "<a href=\"/&#63;a%26b%3Dc\">");
+  ASSERT(Out("<a href=\"/&#0063q={{q}}\">") = "<a href=\"/&#0063q=a%26b%3Dc\">");
+  ASSERT(Out("<a href=\"/&#x003F;{{q}}\">") = "<a href=\"/&#x003F;a%26b%3Dc\">");
+  ASSERT(Out("<a href=\"/&#X23-{{q}}\">") = "<a href=\"/&#X23-a%26b%3Dc\">");
+  ASSERT(Out("<a href=\"/&#35;{{q}}\">") = "<a href=\"/&#35;a%26b%3Dc\">");
+  ASSERT(Out("<a href=\"&quest;{{q}}\">") = "<a href=\"&quest;a%26b%3Dc\">");
+  ASSERT(Out("<a href=\"/&num;{{q}}\">") = "<a href=\"/&num;a%26b%3Dc\">");
+  ASSERT(Out("<a href=\"/&#630;&#x3fa;&#38;&amp;&quest={{q}}\">") = "<a href=\"/&#630;&#x3fa;&#38;&amp;&quest=a&amp;b=c\">");
+  ASSERT(Out("<a href=\"/{{#if q}}?a={{else}}#{{/if}}{{q}}\">") = "<a href=\"/?a=a%26b%3Dc\">");
+  (* Only the template may write tel. *)
+  ASSERT(Out("<a href=\"TEL:{{p}}\">") = "<a href=\"TEL:/x?y&amp;z\">");
+  ASSERT(Out("<a href=\"tel:{{q}}?{{q}}\">") = "<a href=\"tel:a&amp;b=c?a%26b%3Dc\">");
+  ASSERT(Out("<a href=\"mailto:{{q}}\">") = "<a href=\"mailto:a&amp;b=c\">");
+  ASSERT(Out("<a href=\"{{s}}:5\">") = "<a href=\"tel%3A5\">");
+  ASSERT(Out("<a href=\"te{{l}}\">") = "<a href=\"tel%3A5\">");
+  ASSERT(Out("<a href=\"te{{#if no}}l:{{/if}}{{l}}\">") = "<a href=\"tel%3A5\">");
+  ASSERT(Out("<a href=\"{{gone?}}tel:5\">") = "<a href=\"tel%3A5\">");
+  ASSERT(Refused("<a href=\"sms:{{q}}\">", T.UnsafeURL, 13))
+END Queries;
+
+(* A block may or may not write the "?". at finds the refused {{q}}. *)
+PROCEDURE Undecided(url: STRING): BOOLEAN;
+VAR source: STRING; at: INTEGER;
+BEGIN
+  source := "<a href=\"" + url + "\">"; at := Text.Find(source, "{{!}}") + 5;
+  ASSERT(at > 5);
+  RETURN Refused(source, T.UnsafeBlock, at)
+END Undecided;
+
+PROCEDURE QueryPaths;
+VAR row: T.Values;
+BEGIN
+  T.Reset(v); T.Set(v, "q", "&"); T.SetFlag(v, "yes", TRUE); T.SetFlag(v, "no", FALSE);
+  T.SetList(v, "none"); T.SetList(v, "two"); T.Set(row, "q", "="); T.Add(v, "two", row); T.Add(v, "two", row);
+  ASSERT(Href("/list{{#if q}}?page={{q}}{{/if}}") = "/list?page=%26"); ASSERT(Href("/list{{#if no}}?page={{q}}{{/if}}") = "/list");
+  ASSERT(Undecided("/{{#if yes}}?a={{/if}}{{!}}{{q}}")); ASSERT(Undecided("/{{#if yes}}?a={{else}}b/{{/if}}{{!}}{{q}}"));
+  ASSERT(Undecided("/{{#if yes}}a{{else}}#{{/if}}b{{!}}{{q?}}"));
+  ASSERT(Undecided("/{{#if yes}}{{#if no}}?{{/if}}{{else}}?{{/if}}{{!}}{{q}}"));
+  ASSERT(Undecided("/{{#if yes}}{{#if no}}?{{/if}}{{!}}{{q}}{{/if}}"));
+  ASSERT(Undecided("/{{#if yes}}?{{/if}}{{#if no}}a{{else}}b{{/if}}{{#each two}}{{!}}{{q}}{{/each}}"));
+  (* Settled again, or never in doubt. *)
+  ASSERT(Href("/{{#if yes}}?a{{/if}}#{{q}}") = "/?a#%26"); ASSERT(Href("/{{#if no}}?a{{/if}}&#63;{{q}}") = "/&#63;%26");
+  ASSERT(Href("/{{#if yes}}{{#if no}}?{{else}}#{{/if}}{{else}}?{{/if}}{{q}}") = "/#%26");
+  ASSERT(Href("/{{q}}{{#if yes}}{{q}}?{{q}}{{else}}{{q}}{{/if}}") = "/&amp;&amp;?%26");
+  ASSERT(Href("?{{#if yes}}a{{else}}#{{/if}}{{q}}") = "?a%26");
+  ASSERT(Out("<a href=\"/{{#if yes}}?{{/if}}\" cite=\"/{{q}}\" title=\"{{q}}\">{{q}}") = "<a href=\"/?\" cite=\"/&amp;\" title=\"&amp;\">&amp;");
+  (* Loops: every pass must encode a value the same way. *)
+  ASSERT(Href("/{{#each two}}?a={{q}}{{/each}}") = "/?a=%3D?a=%3D"); ASSERT(Href("/{{#each none}}?a={{q}}{{/each}}") = "/");
+  ASSERT(Undecided("/{{#each two}}{{!}}{{q}}?{{/each}}")); ASSERT(Undecided("/{{#each two}}{{!}}{{q}}{{#if ../yes}}?{{/if}}{{/each}}"));
+  ASSERT(Undecided("/{{#each two}}{{#if ../yes}}{{!}}{{q}}{{else}}?{{/if}}{{/each}}"));
+  ASSERT(Undecided("/{{#each two}}{{#each ../two}}{{!}}{{q}}{{/each}}?{{/each}}"));
+  ASSERT(Undecided("/{{#each two}}{{!}}{{q}}{{#each ../two}}?{{q}}{{/each}}{{/each}}"));
+  ASSERT(Undecided("/{{#each two}}?{{/each}}{{!}}{{q}}")); ASSERT(Undecided("/{{#each two}}a{{else}}?{{/each}}{{!}}{{q}}"));
+  ASSERT(Href("/{{#each two}}?{{q}}{{else}}#{{/each}}{{q}}") = "/?%3D?%3D%26"); ASSERT(Href("/{{#each none}}?{{q}}{{else}}#{{/each}}{{q}}") = "/#%26");
+  ASSERT(Href("/{{q}}{{#each two}}?{{q}}{{/each}}") = "/&amp;?%3D?%3D"); ASSERT(Href("/{{#each two}}{{q}}{{/each}}?{{q}}") = "/==?%26");
+  ASSERT(Href("/{{#each two}}{{q}}{{else}}?{{q}}{{/each}}") = "/=="); ASSERT(Href("?{{#each two}}{{q}}#{{/each}}{{q}}") = "?%3D#%3D#%26");
+  ASSERT(Out("{{#each two}}<a href=\"/{{q}}?{{q}}\">{{/each}}") = "<a href=\"/=?%3D\"><a href=\"/=?%3D\">")
+END QueryPaths;
+
+PROCEDURE Rows;
+VAR row, cell: T.Values; i: INTEGER;
+BEGIN
+  T.Reset(v); T.SetList(v, "rows"); T.SetList(v, "none");
+  FOR i := 1 TO 3 DO
+    T.Reset(row); T.SetInt(row, "n", i * i); T.SetFlag(row, "odd", ODD(i)); T.SetList(row, "cells");
+    IF i = 2 THEN T.Set(cell, "n", "c1"); T.Add(row, "cells", cell); T.Set(cell, "n", "c2"); T.Add(row, "cells", cell) END;
+    T.Add(v, "rows", row)
+  END;
+  T.Set(row, "n", "changed later");
+  T.Set(v, "n", "top"); T.Set(v, "empty", ""); T.SetFlag(v, "yes", TRUE); T.SetFlag(v, "no", FALSE);
+  T.SetInt(v, "least", -9223372036854775807 - 1)
+END Rows;
+
+PROCEDURE Language;
+BEGIN
+  Rows;
+  ASSERT(Out("{{n}}|{{ n }}|{{\tn?\n}}|{{gone?}}|") = "top|top|top||");
+  ASSERT(Out("{{least}}") = "-9223372036854775808");
+  ASSERT(Out("{{#each rows}}[{{n}}{{#if odd}}*{{else}}-{{/if}}{{../n}}]{{/each}}") = "[1*top][4-top][9*top]");
+  ASSERT(Plain("{{#each rows}}{{#each cells}}{{n}}<{{../n}}<{{../../n}};{{else}}{{n}}none;{{/each}}{{/each}}") = "1none;c1<4<top;c2<4<top;9none;");
+  ASSERT(Out("{{#each none}}x{{else}}y{{/each}}{{#each gone?}}x{{else}}z{{/each}}") = "yz");
+  ASSERT(Out("{{#if yes}}1{{/if}}{{#if no}}2{{/if}}{{#if n}}3{{/if}}{{#if empty}}4{{/if}}{{#if rows}}5{{/if}}{{#if none}}6{{/if}}{{#if gone?}}7{{else}}8{{/if}}") = "1358");
+  ASSERT(Out("{{'{{'}}n}}{{! {{n }}}") = "{{n}}}");
+  ASSERT(Out("a{{! no output\nat all }}b") = "ab");
+  (* A block tag or comment alone on its line takes the line with it. *)
+  ASSERT(Plain("a\n  {{#each rows}}  \n- {{n}}\n\t{{/each}}\r\n{{! x }}\nz\n  {{! y }}") = "a\n- 1\n- 4\n- 9\nz\n");
+  ASSERT(Plain("a {{! x }}\n {{n}}\n{{'{{'}}\n{{#if yes}} b\n{{/if}}") = "a \n top\n{{\n b\n");
+  (* A name missing from a row does not fall back to the page. *)
+  ASSERT(Out("{{#each rows}}{{empty}}{{/each}}") = Problem(T.MissingValue, 14));
+  ASSERT(Out("ab{{gone}}") = Problem(T.MissingValue, 2)); ASSERT(Out("{{#if gone}}{{/if}}") = Problem(T.MissingValue, 0));
+  ASSERT(Out("{{#each gone}}{{/each}}") = Problem(T.MissingValue, 0));
+  ASSERT(Out("{{rows}}") = Problem(T.WrongKind, 0)); ASSERT(Out(" {{yes?}}") = Problem(T.WrongKind, 1));
+  ASSERT(Out("{{#each n}}{{/each}}") = Problem(T.WrongKind, 0));
+  ASSERT(Refused("{{}}", T.Syntax, 2)); ASSERT(Refused("{{{n}}}", T.Syntax, 2)); ASSERT(Refused("{{&n}}", T.Syntax, 2));
+  ASSERT(Refused("{{n m}}", T.Syntax, 4)); ASSERT(Refused("{{1n}}", T.Syntax, 4)); ASSERT(Refused("{{n\u{e9}}}", T.Syntax, 3));
+  ASSERT(Refused("{{else?}}", T.Syntax, 6)); ASSERT(Refused("{{#rows}}", T.Syntax, 2)); ASSERT(Refused("{{#if}}", T.Syntax, 5));
+  ASSERT(Refused("{{#ifn}}", T.Syntax, 2)); ASSERT(Refused("{{/if n}}", T.Syntax, 6));
+  ASSERT(Refused("x{{else}}", T.Syntax, 1)); ASSERT(Refused("x{{/if}}", T.Syntax, 1));
+  ASSERT(Refused("{{#if n}}{{/each}}", T.Syntax, 9)); ASSERT(Refused("{{#each n}}{{/if}}", T.Syntax, 11));
+  ASSERT(Refused("{{#if n}}{{else}}{{else}}{{/if}}", T.Syntax, 17));
+  ASSERT(Refused("{{../n}}", T.Syntax, 0)); ASSERT(Refused("{{#each n}}{{else}}{{../n}}{{/each}}", T.Syntax, 19));
+  ASSERT(Refused("{{#each n}}{{../../n}}{{/each}}", T.Syntax, 11));
+  ASSERT(Refused("ab{{", T.Truncated, 2)); ASSERT(Refused("ab{{n", T.Truncated, 2)); ASSERT(Refused("ab{{n}", T.Syntax, 5));
+  ASSERT(Refused("ab{{! x }", T.Truncated, 2)); ASSERT(Refused("a{{#if n}}b{{#each n}}c", T.Truncated, 11))
+END Language;
+
+PROCEDURE Blocks;
+BEGIN
+  Rows;
+  ASSERT(Out("<option {{#if yes}}selected{{/if}}><option{{#if no}} selected{{else}} class='{{n}}'{{/if}} value=\"{{n}}\">") = "<option selected><option class='top' value=\"top\">");
+  ASSERT(Out("<p class=\"a{{#each rows}} c{{n}}{{/each}}\">{{#if no}}<b>{{else}}<i title=\"{{n}}\">{{/if}}{{n}}") = "<p class=\"a c1 c4 c9\"><i title=\"top\">top");
+  ASSERT(Out("<script>{{#if yes}}go();{{/if}}</script>{{n}}") = "<script>go();</script>top");
+  ASSERT(Out("<a href=\"/?{{#each rows}}a={{n}}&amp;{{/each}}\">") = "<a href=\"/?a=1&amp;a=4&amp;a=9&amp;\">");
+  (* The paths through a block must lead to one place. *)
+  ASSERT(Refused("{{#if n}}<script>{{/if}}{{n}}</script>", T.UnsafeBlock, 17));
+  ASSERT(Refused("{{#if n}}<p title=\"{{else}}<p onclick=\"{{/if}}{{n}}\">", T.UnsafeBlock, 39));
+  ASSERT(Refused("{{#if n}}<p title=\"{{else}}<p title='{{/if}}{{n}}\">", T.UnsafeBlock, 37));
+  ASSERT(Refused("{{#each n}}<p title='{{/each}}{{n}}", T.UnsafeBlock, 21));
+  ASSERT(Refused("{{#each n}}<p title='{{else}}<p title='{{/each}}'>", T.UnsafeBlock, 21));
+  ASSERT(Refused("<p title=\"{{#each n}}\" {{/each}}\">", T.UnsafeBlock, 23));
+  ASSERT(Refused("<p title={{#if n}}\"a\"{{/if}}>", T.UnsafeBlock, 9));
+  ASSERT(Refused("<{{#if n}}p{{/if}}>", T.UnsafeBlock, 1));
+  ASSERT(Refused("<p {{#each n}}a{{/each}}>", T.UnsafeBlock, 3));
+  ASSERT(Refused("&{{#if n}}a{{/if}}mp;", T.UnsafeBlock, 1));
+  ASSERT(Refused("<!-- -{{#if n}}-{{/if}}> -->", T.UnsafeBlock, 6));
+  ASSERT(Refused("<script></{{#if n}}script>{{/if}}", T.UnsafeBlock, 10));
+  ASSERT(Refused("{{#if n}}<svg>{{/if}}", T.UnsafeBlock, 14));
+  ASSERT(Refused("<p{{#if n}} a=b{{/if}}/title=\"{{n}}\">", T.Markup, 22));
+  ASSERT(Refused("<p {{#if n}}{{#if n}}a=b{{/if}}{{else}}c{{/if}}/title=\"{{n}}\">", T.Markup, 47));
+  ASSERT(Out("<br{{#if n}} title=\"{{n}}\"{{/if}}/><br{{#if n}} title=a{{/if}} />") = "<br title=\"top\"/><br title=a />");
+  ASSERT(Refused("<p title=a{{#if n}}b{{/if}}>", T.Markup, 19));
+  ASSERT(Refused("<h{{#if n}}1{{/if}}>", T.Markup, 11));
+  ASSERT(Refused("<p on{{#if n}}{{/if}}click=\"{{n}}\">", T.Markup, 21));
+  ASSERT(Refused("<p onclick{{#if n}}{{/if}} =\"{{n}}\">", T.Markup, 27));
+  ASSERT(Refused("<p {{#if n}}title=''{{/if}} title=\"\">", T.Markup, 33));
+  ASSERT(Refused("<meta {{#if n}}http-equiv=refresh{{else}}name=a{{/if}} content=\"{{n}}\">", T.UnsafeAttribute, 64));
+  ASSERT(Refused("<link {{#if n}}rel=icon{{else}}rel=stylesheet{{/if}} href=\"{{n}}\">", T.UnsafeAttribute, 59));
+  ASSERT(Refused("<link rel=\"{{#if n}}stylesheet{{else}}icon{{/if}}\" href=\"{{n}}\">", T.UnsafeAttribute, 57));
+  ASSERT(Refused("<a href=\"{{#if n}}&#58;{{else}}{{n}}{{/if}}\">", T.UnsafeReference, 36))
+END Blocks;
+
+PROCEDURE Data;
+VAR a, b, row: T.Values; name: STRING; i: INTEGER;
+BEGIN
+  T.Set(a, "x", "1"); b := a; T.Set(b, "x", "2"); v := a;
+  ASSERT(Out("{{x}}") = "1"); v := b; ASSERT(Out("{{x}}") = "2");
+  name := "before"; ASSERT((T.Check(a, name) = T.Ok) & (name = "before"));
+  (* The first failure is kept, and Render reports it. *)
+  T.Set(a, "9x", "1"); T.Add(a, "x", b);
+  ASSERT((T.Check(a, name) = T.InvalidName) & (name = "9x"));
+  v := a; ASSERT(Out("{{x}}") = Problem(T.InvalidName, -1));
+  T.Reset(a); ASSERT(T.Check(a, name) = T.Ok); T.Add(a, "l", b); ASSERT((T.Check(a, name) = T.NoList) & (name = "l"));
+  T.Reset(a); T.Set(a, "l", ""); T.Add(a, "l", b); ASSERT(T.Check(a, name) = T.NoList);
+  T.Reset(a); T.Set(a, "else", ""); ASSERT(T.Check(a, name) = T.InvalidName);
+  T.Reset(a); T.Set(a, "", ""); ASSERT(T.Check(a, name) = T.InvalidName);
+  T.Reset(a); T.Set(a, "é", ""); ASSERT(T.Check(a, name) = T.InvalidName);
+  T.Reset(a); T.SetFlag(row, "a b", TRUE); T.SetList(a, "l"); T.Add(a, "l", row); ASSERT((T.Check(a, name) = T.InvalidName) & (name = "a b"));
+  T.Reset(a); name := "";
+  FOR i := 1 TO T.MaxNameLength DO name := name + "n" END;
+  T.Set(a, name, "ok"); v := a; ASSERT(Out("{{" + name + "}}") = "ok");
+  T.Set(a, name + "n", "ok"); ASSERT(T.Check(a, name) = T.InvalidName);
+  ASSERT(Refused("{{" + name + "}}", T.Syntax, 67));
+  T.Reset(a);
+  FOR i := 1 TO T.MaxNames DO T.SetInt(a, "n" + Text.FromInt(i), i) END;
+  T.Set(a, "n1", "again"); ASSERT(T.Check(a, name) = T.Ok);
+  v := a; ASSERT(Out("{{n1}} {{n128}}") = "again 128");
+  T.Set(a, "n0", ""); ASSERT((T.Check(a, name) = T.TooManyNames) & (name = "n0"));
+  T.Reset(a); T.SetList(a, "l"); T.Add(a, "l", b); T.Set(a, "l", "text"); v := a; ASSERT(Out("{{l}}") = "text")
+END Data;
+
+PROCEDURE Messages;
+VAR i: INTEGER;
+BEGIN
+  FOR i := T.Ok TO T.NotCompiled DO ASSERT(T.Describe(i) # T.Describe(-1)) END;
+  ASSERT(T.Describe(T.NotCompiled + 1) = T.Describe(-1));
+  ASSERT(T.Explain("a\n<b>{{x}}", T.MissingValue, 5) = "line 2, column 4: {{x}}: no value was set for this name");
+  ASSERT(T.Explain("a\n<b \">", T.Markup, 5) = "line 2, column 4: browsers could read this HTML in more than one way");
+  ASSERT(T.Explain("{{x", T.Truncated, 0) = "line 1, column 1: {{x...: the template ends before this is closed");
+  ASSERT(T.Explain("{{q}}", T.UnsafeBlock, 0) = "line 1, column 1: {{q}}: an earlier or repeated block decides whether this value follows a ? or # in the URL");
+  ASSERT(T.Explain("{{/if}}", T.UnsafeBlock, 0) = "line 1, column 1: {{/if}}: " + T.Describe(T.UnsafeBlock));
+  ASSERT(T.Explain("x", T.OutputLimit, -1) = "the output is larger than its limit");
+  ASSERT(T.Explain("x", T.Markup, 5) = T.Describe(T.Markup))
+END Messages;
+
+(* Every window size must give the bytes of the easy call. *)
+PROCEDURE Streaming;
+VAR page: T.Template; s, copy: T.Stream; limits: T.Limits; part: Bytes.Range;
+    dst: ARRAY 300 OF BYTE; whole: BYTES; text, want: STRING; links: T.Links;
+    window, total, n, at, status, i: INTEGER;
+BEGIN
+  Rows; T.Set(v, "x", "<é€\u{1d11e}&\"'>"); T.Defaults(limits);
+  ASSERT(T.Open(page, v, limits, s) = T.NotCompiled);
+  ASSERT(T.Compile("<p title=\"{{x}}\">{{#each rows}}<a href=\"/{{n}}\">é{{../x}}</a>{{/each}}</p>", page, at) = T.Ok);
+  ASSERT(T.Render(page, v, text, at) = T.Ok); whole := Text.Encode(text);
+  FOR window := 1 TO LEN(whole) + 1 DO
+    ASSERT(T.Open(page, v, limits, s) = T.Ok);
+    total := 0; part.start := 7; part.count := window;
+    REPEAT
+      dst[6] := 77; dst[7 + window] := 78;
+      status := T.Next(s, dst, part, n, at); ASSERT(at = -1);
+      ASSERT((dst[6] = 77) & (dst[7 + window] = 78));
+      IF status = T.Ok THEN
+        ASSERT((n = window) OR (total + n = LEN(whole)));
+        FOR i := 0 TO n - 1 DO ASSERT(dst[7 + i] = whole[total + i]) END
+      ELSE ASSERT(n = 0)
+      END;
+      total := total + n
+    UNTIL status # T.Ok;
+    ASSERT((status = T.Done) & (total = LEN(whole)));
+    ASSERT((T.Next(s, dst, part, n, at) = T.Done) & (n = 0))
+  END;
+  (* A stream is a value and holds its own data. *)
+  ASSERT(T.Open(page, v, limits, s) = T.Ok); part.count := 20;
+  ASSERT(T.Next(s, dst, part, n, at) = T.Ok); copy := s; T.Reset(v);
+  ASSERT(T.CompilePlainText("", page, at) = T.Ok);
+  ASSERT((T.Next(s, dst, part, n, at) = T.Ok) & (dst[7] = whole[20]));
+  ASSERT((T.Next(copy, dst, part, n, at) = T.Ok) & (dst[7] = whole[20]) & (dst[26] = whole[39]));
+  (* A bad range touches nothing and the stream goes on. *)
+  n := 5; part.start := 290; ASSERT((T.Next(copy, dst, part, n, at) = T.InvalidRange) & (n = 5));
+  part.start := 7; part.count := 0; ASSERT((T.Next(copy, dst, part, n, at) = T.InvalidRange) & (n = 5));
+  part.count := 20; ASSERT((T.Next(copy, dst, part, n, at) = T.Ok) & (dst[7] = whole[40]));
+  (* A changed link, byte by byte: it is known as soon as its colon has been given. *)
+  T.Set(v, "u", "javascript:x"); ASSERT(T.Compile("ab<a href=\"{{u}}\">", page, at) = T.Ok); ASSERT(T.Open(page, v, limits, s) = T.Ok);
+  want := "ab<a href=\"javascript%3Ax\">"; part.count := 1;
+  FOR i := 0 TO LEN(want) - 1 DO
+    ASSERT((T.Next(s, dst, part, n, at) = T.Ok) & (n = 1) & (dst[7] = ORD(want[i]))); T.LinksOf(s, links);
+    ASSERT((links.changed = ORD(i >= 21)) & (i < 21) OR (links.changed = 1) & (links.at = 11) & (links.value = "javascript:x"))
+  END;
+  ASSERT(T.Next(s, dst, part, n, at) = T.Done); T.Reset(v);
+  (* What came before a failure is delivered first. *)
+  ASSERT(T.Compile("ab<a href=\"{{u}}\">", page, at) = T.Ok); ASSERT(T.Open(page, v, limits, s) = T.Ok);
+  part.count := 200; ASSERT((T.Next(s, dst, part, n, at) = T.Ok) & (n = 11) & (at = -1));
+  ASSERT((T.Next(s, dst, part, n, at) = T.MissingValue) & (n = 0) & (at = 11));
+  ASSERT((T.Next(s, dst, part, n, at) = T.MissingValue) & (n = 0) & (at = 11));
+  T.Set(v, "?", ""); text := ""; ASSERT(T.Open(page, v, limits, copy) = T.InvalidName);
+  ASSERT(T.Open(page, v, limits, s) = T.InvalidName);
+  ASSERT(T.Next(s, dst, part, n, at) = T.MissingValue)
+END Streaming;
+
+PROCEDURE main(): INTEGER;
+BEGIN
+  Escaping; Places; Confusing; URLs; Schemes; Hosts; Gaps; Changed; Numbers; Queries; Language; Blocks; QueryPaths; Data; Messages; Streaming;
+  T.Reset(v);
+  RETURN 0
+END main;
+END Main.

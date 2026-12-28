@@ -1,0 +1,155 @@
+MODULE Links;
+(* Addresses of a few pieces: texts of the template, values, and either of them in blocks. Many are empty, or only slashes, dots and blanks.
+   Nothing here says what the library should write. A reader of addresses, made after url.spec.whatwg.org, finds the host in the result, and
+   each character is known by the piece it came from. No host may be made by two pieces together, and a harmless link stays as it is. *)
+IMPORT T := Template, Console := IO.Console, Model, Random, Text;
+
+CONST
+  (* No LF: a block on a line of its own would take it away. *)
+  Own = "/¦/¦/¦/¦//¦\\¦\\\\¦a¦.¦..¦?¦ ¦\t¦\r¦https:¦https://¦HTTP:/¦https://h.example¦//h.example¦@¦:80¦&#47;¦&#x2F;¦&sol;¦&bsol;¦&Tab;¦&#64;¦&commat;¦&amp;¦&sol¦{{! c }}";
+  Given = "¦¦¦¦¦/¦/¦//¦///¦\\¦\\\\¦/\\¦.¦..¦/.¦/../¦ ¦ /¦\t¦\t/\r¦\n¦\u{1f}¦evil¦evil¦evil.example/@¦/evil¦\\evil¦//evil¦@evil¦@evil@evil¦:x@evil¦.evil¦/@evil¦?¦#¦:¦:80¦https:¦https:/¦https://¦https://evil¦javascript:x";
+  Meant = "&#47;/¦&#x2F;/¦&sol;/¦&bsol;\\¦&Tab;\t¦&#64;@¦&commat;@¦&amp;&¦&lt;<¦&gt;>¦&quot;\"¦&#x27;'¦";
+  Most = 2000;
+
+TYPE
+  (* own: the template's. piece: larger for each. -1 for what the library put in. *)
+  Address = RECORD size: INTEGER; ch: ARRAY Most OF CHAR; piece: ARRAY Most OF INTEGER; own: ARRAY Most OF BOOLEAN END;
+
+VAR own, given: ARRAY 60 OF STRING; owns, givens: INTEGER; before, after, seen: Address;
+
+PROCEDURE Split(list: STRING; VAR item: ARRAY OF STRING; VAR count: INTEGER);
+VAR rest, tail: STRING;
+BEGIN count := 0; rest := list; WHILE Text.Cut(rest, "¦", item[count], tail) DO INC(count); rest := tail END; item[count] := rest; INC(count)
+END Split;
+
+PROCEDURE Put(VAR a: Address; c: CHAR; piece: INTEGER; own: BOOLEAN);
+BEGIN a.ch[a.size] := c; a.piece[a.size] := piece; a.own[a.size] := own; INC(a.size)
+END Put;
+
+(* The text that a reader of HTML has for this one. *)
+PROCEDURE Decoded(s: STRING): STRING;
+VAR out, rest, one, tail, name: STRING; i: INTEGER;
+BEGIN
+  i := 0;
+  WHILE i < LEN(s) DO
+    one := STR(s[i]); rest := Meant;
+    WHILE (s[i] = "&") & Text.Cut(rest, "¦", name, tail) DO
+      IF (LEN(name) - 1 <= LEN(s) - i) & Text.Substr(s, i, LEN(name) - 1, one) & (one + STR(name[LEN(name) - 1]) = name) THEN
+        one := STR(name[LEN(name) - 1]); INC(i, LEN(name) - 2); tail := ""
+      ELSE one := STR(s[i]) END;
+      rest := tail
+    END;
+    out := out + one; INC(i)
+  END
+RETURN out
+END Decoded;
+
+(* Say of each character of s, from j on, where in before it comes from, i and later. *)
+PROCEDURE Traced(s: STRING; i, j: INTEGER): BOOLEAN;
+VAR part: STRING; same: BOOLEAN; k, size: INTEGER;
+BEGIN
+  size := after.size;
+  IF j = LEN(s) THEN same := i = before.size
+  ELSE
+    same := (i < before.size) & (s[j] = before.ch[i]);
+    IF same THEN Put(after, s[j], before.piece[i], before.own[i]); same := Traced(s, i + 1, j + 1) END;
+    IF ~same & Text.Substr(s, j, 3, part) THEN
+      after.size := size;
+      IF (i < before.size) & (part = Model.Encode(STR(before.ch[i]))) THEN FOR k := 0 TO 2 DO Put(after, part[k], before.piece[i], before.own[i]) END; same := Traced(s, i + 1, j + 3) END;
+      IF ~same & (part = "%2F") THEN after.size := size; FOR k := 0 TO 2 DO Put(after, part[k], -1, FALSE) END; same := Traced(s, i, j + 3) END
+    END
+  END
+RETURN same
+END Traced;
+
+PROCEDURE Slash(c: CHAR): BOOLEAN;
+RETURN (c = "/") OR (c = "\\")
+END Slash;
+
+(* May c stand at i in a scheme? *)
+PROCEDURE InScheme(c: CHAR; i: INTEGER): BOOLEAN;
+RETURN (c >= "a") & (c <= "z") OR (c >= "A") & (c <= "Z") OR (i > 0) & ((c >= "0") & (c <= "9") OR (c = ".") OR (c = "-") OR (c = "+"))
+END InScheme;
+
+(* Is the scheme of a one that no value may give, or is its host made by two pieces: slashes of both, or an @ of a value behind the
+   beginning by another? real: only if a browser would then go to a host, which has a name without a percent sign. *)
+PROCEDURE Moved(a: Address; real: BOOLEAN): BOOLEAN;
+VAR i, first, host: INTEGER; c: CHAR; scheme: STRING; joined, foreign, none, moved: BOOLEAN;
+BEGIN
+  seen.size := 0;
+  FOR i := 0 TO a.size - 1 DO c := a.ch[i]; IF (c # "\t") & (c # "\n") & (c # "\r") & ((seen.size > 0) OR (c > " ")) THEN Put(seen, c, a.piece[i], a.own[i]) END END;
+  Put(seen, 0X, -2, FALSE);
+  i := 0; WHILE InScheme(seen.ch[i], i) DO scheme := scheme + STR(seen.ch[i]); INC(i) END; scheme := Text.LowerASCII(scheme); moved := FALSE; none := FALSE;
+  IF (i > 0) & (seen.ch[i] = ":") THEN INC(i); none := (scheme # "http") & (scheme # "https"); moved := none ELSE i := 0; none := ~(Slash(seen.ch[0]) & Slash(seen.ch[1])) END;
+  IF ~none THEN
+    first := i; joined := FALSE; foreign := FALSE; WHILE Slash(seen.ch[i]) DO joined := joined OR (i > first) & (seen.piece[i] # seen.piece[i - 1]); INC(i) END;
+    first := i; host := i;
+    WHILE ~Slash(seen.ch[i]) & (seen.ch[i] # "?") & (seen.ch[i] # "#") & (seen.ch[i] # 0X) DO
+      c := seen.ch[i]; IF c = "@" THEN host := i + 1; none := FALSE; IF real THEN foreign := FALSE END; foreign := foreign OR ~seen.own[i] & (seen.piece[i] # seen.piece[first]) ELSIF c = "%" THEN none := TRUE END; INC(i)
+    END;
+    moved := (joined OR foreign) & ~(real & (none OR (i = host)))
+  END
+RETURN moved
+END Moved;
+
+PROCEDURE Below(VAR r: Random.State; n: INTEGER): INTEGER;
+VAR x: INTEGER;
+BEGIN ASSERT(Random.Below(r, n, x))
+RETURN x
+END Below;
+
+(* As many addresses, made from the numbers of r. *)
+PROCEDURE All*(VAR r: Random.State; count: INTEGER);
+VAR page: T.Template; v, row: T.Values; limits: T.Limits; links: T.Links; source, text, s: STRING; n, k, how, pass, piece, status, at, accepted, changed: INTEGER; bad, same: BOOLEAN;
+
+  (* A text of the template or a value, times times. *)
+  PROCEDURE One(VAR r: Random.State; VAR v: T.Values; VAR source: STRING; VAR piece: INTEGER; times: INTEGER; up: STRING);
+  VAR s, name: STRING; i, k: INTEGER;
+  BEGIN
+    IF Below(r, 2) = 0 THEN
+      s := own[Below(r, owns)]; source := source + s; IF Text.StartsWith(s, "{{") THEN s := "" ELSE s := Decoded(s) END;
+      FOR k := 1 TO times DO FOR i := 0 TO LEN(s) - 1 DO Put(before, s[i], piece, TRUE) END; IF times > 1 THEN INC(piece) END END
+    ELSE
+      s := given[Below(r, givens)]; name := "v" + Text.FromInt(before.size) + "-" + Text.FromInt(piece); T.Set(v, name, s); source := source + ("{{" + up + name + "}}");
+      FOR k := 1 TO times DO INC(piece); FOR i := 0 TO LEN(s) - 1 DO Put(before, s[i], piece, FALSE) END END; INC(piece)
+    END
+  END One;
+
+BEGIN
+  Split(Own, own, owns); Split(Given, given, givens); T.Defaults(limits); accepted := 0; changed := 0;
+  FOR n := 1 TO count DO
+    T.Reset(v); T.Reset(row); T.SetFlag(v, "yes", TRUE); T.SetList(v, "two"); T.Add(v, "two", row); T.Add(v, "two", row); T.SetList(v, "none"); before.size := 0; source := ""; piece := 0;
+    pass := 2 + Below(r, 5);
+    FOR k := 1 TO pass DO
+      how := Below(r, 20);
+      IF how < 14 THEN One(r, v, source, piece, 1, "")
+      ELSE
+        INC(piece);
+        CASE how OF
+          14, 15: source := source + "{{#if yes}}"; One(r, v, source, piece, 1, ""); source := source + "{{else}}x{{/if}}"
+        | 16: source := source + "{{#if no?}}//x{{else}}"; One(r, v, source, piece, 1, ""); source := source + "{{/if}}"
+        | 17: source := source + "{{#each two}}"; One(r, v, source, piece, 2, "../"); source := source + "{{/each}}"
+        | 18: source := source + "{{#each none}}/{{/each}}"
+        | 19: source := source + "{{no?}}"
+        END;
+        INC(piece)
+      END
+    END;
+    (* An address without a value is the template's alone, and nothing looks at it. Only values have a v in their name, and no other piece has one. *)
+    IF Text.Contains(source, "v") & (T.Compile("<a href=\"" + source + "\">", page, at) = T.Ok) THEN
+      status := T.RenderWithin(page, v, limits, text, links, at);
+      IF status # T.Ok THEN ASSERT(status = T.UnsafeURL)                          (* The template spells a scheme in blocks. *)
+      ELSE
+        bad := Moved(before, FALSE); INC(accepted); INC(changed, links.changed);
+        ASSERT(Text.RemovePrefix(text, "<a href=\"", text) & Text.RemoveSuffix(text, "\">", text)); s := Decoded(text); after.size := 0;
+        same := Traced(s, 0, 0); IF ~same THEN ASSERT(Console.ErrorLine(source + "\n--- got " + text) = 0) END; ASSERT(same);
+        same := (after.size = before.size) OR Text.Contains(s, "?");                 (* Behind that a value is encoded. *)
+        IF Moved(after, TRUE) OR (bad # (links.changed = 1)) OR ~bad & ~same THEN ASSERT(Console.ErrorLine(source + "\n--- got " + text) = 0) END;
+        ASSERT(~Moved(after, TRUE)); ASSERT(bad = (links.changed = 1)); ASSERT(bad OR same)
+      END
+    END
+  END;
+  ASSERT(Console.PrintLine(Text.FromInt(count) + " links, " + Text.FromInt(accepted) + " accepted, " + Text.FromInt(changed) + " changed, and none has a host made by two pieces") = 0);
+  ASSERT((count < 200) OR (accepted > count DIV 2) & (changed > count DIV 20))
+END All;
+END Links.

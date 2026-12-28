@@ -1,0 +1,181 @@
+MODULE Main;
+(* Both sides of every limit. Kept apart because the largest sizes take a while. *)
+IMPORT T := Template, Text;
+
+VAR v: T.Values;    (* the values that Out and Plain render *)
+
+PROCEDURE Problem(status, at: INTEGER): STRING;
+BEGIN
+  RETURN "!" + Text.FromInt(status) + "@" + Text.FromInt(at)
+END Problem;
+
+(* The page, or "?status@at" from Compile, or "!status@at" from Render. *)
+PROCEDURE Show(source: STRING; html: BOOLEAN): STRING;
+VAR page: T.Template; text: STRING; status, at: INTEGER;
+BEGIN
+  text := "before"; at := 99;
+  IF html THEN status := T.Compile(source, page, at) ELSE status := T.CompilePlainText(source, page, at) END;
+  IF status # T.Ok THEN
+    ASSERT(T.Render(page, v, text, at) = T.NotCompiled);
+    ASSERT((at = -1) & (text = "before"));
+    IF html THEN status := T.Compile(source, page, at) ELSE status := T.CompilePlainText(source, page, at) END;
+    text := "?" + Problem(status, at)
+  ELSE
+    ASSERT(at = -1);
+    status := T.Render(page, v, text, at);
+    IF status # T.Ok THEN ASSERT(text = "before"); text := Problem(status, at)
+    ELSE ASSERT(at = -1)
+    END
+  END;
+  RETURN text
+END Show;
+
+PROCEDURE Out(source: STRING): STRING;
+BEGIN
+  RETURN Show(source, TRUE)
+END Out;
+
+PROCEDURE Refused(source: STRING; status, at: INTEGER): BOOLEAN;
+BEGIN
+  RETURN Show(source, TRUE) = "?" + Problem(status, at)
+END Refused;
+
+PROCEDURE Rows;
+VAR row: T.Values; i: INTEGER;
+BEGIN
+  T.Set(v, "n", "top"); T.SetList(v, "rows");
+  FOR i := 1 TO 3 DO T.SetInt(row, "n", i * i); T.Add(v, "rows", row) END
+END Rows;
+
+PROCEDURE Repeat(s: STRING; count: INTEGER): STRING;
+VAR result: STRING;
+BEGIN
+  ASSERT(Text.Repeat(s, count, result));
+  RETURN result
+END Repeat;
+
+(* A value of 16 MiB. The texts end with their procedure, so that the test needs less memory. *)
+PROCEDURE Largest;
+VAR text, block: STRING;
+BEGIN
+  (* A value of exactly MaxData bytes, less its name, fits,
+     and is one byte short of the default output limit. *)
+  block := Repeat("0123456789abcdef", T.MaxData DIV 16 - 1) + "0123456789abcde";
+  T.Reset(v); T.Set(v, "x", block); ASSERT(T.Check(v, text) = T.Ok);
+  ASSERT(Out("{{x}}ab") = Problem(T.OutputLimit, -1));
+  T.Set(v, "x", block + "f"); ASSERT((T.Check(v, text) = T.TooLarge) & (text = "x"));
+  T.Reset(v); T.Set(v, "x", block); T.Set(v, "y", ""); ASSERT((T.Check(v, text) = T.TooLarge) & (text = "y"));
+  T.Reset(v); T.Set(v, "x", block); T.Set(v, "x", block); ASSERT(T.Check(v, text) = T.Ok);
+  T.Reset(v)
+END Largest;
+
+PROCEDURE Data;
+VAR text: STRING; i: INTEGER; row: T.Values;
+BEGIN
+  Largest;
+  (* A row that fills the data to the last byte, and rows that are one to four bytes larger. The list is called l. A row takes 4
+     bytes for its size, and in it a field 1 for the size of the name, the name, 1 for the kind and 4 for the size of the text. *)
+  FOR i := 0 TO 4 DO
+    T.Reset(v); T.SetList(v, "l"); T.Reset(row); T.Set(row, "x", Repeat("a", T.MaxData - 1 - 4 - 7 + i)); T.Add(v, "l", row);
+    IF i = 0 THEN ASSERT(T.Check(v, text) = T.Ok) ELSE ASSERT((T.Check(v, text) = T.TooLarge) & (text = "l")) END
+  END;
+  T.Reset(v)
+END Data;
+
+PROCEDURE Limits;
+VAR page: T.Template; limits: T.Limits; links: T.Links; text: STRING; at, i: INTEGER; row: T.Values;
+BEGIN
+  Rows;
+  ASSERT(T.Compile(Repeat("x", T.MaxSource), page, at) = T.Ok);
+  ASSERT(T.Render(page, v, text, at) = T.Ok); ASSERT(text = Repeat("x", T.MaxSource));
+  ASSERT((T.Compile(Repeat("x", T.MaxSource + 1), page, at) = T.TooLarge) & (at = -1));
+  (* A failed Compile keeps the earlier template. *)
+  text := ""; ASSERT((T.Render(page, v, text, at) = T.Ok) & (LEN(text) = T.MaxSource));
+  ASSERT(Out(Repeat("{{#if n}}", T.MaxDepth) + "x" + Repeat("{{/if}}", T.MaxDepth)) = "x");
+  ASSERT(Refused(Repeat("{{#if n}}", T.MaxDepth + 1), T.TooDeep, 9 * T.MaxDepth));
+  T.Defaults(limits); ASSERT((limits.output = T.DefaultOutput) & (limits.steps = T.DefaultSteps));
+  ASSERT(T.Compile("é{{#each rows}}{{n}}{{/each}}", page, at) = T.Ok);
+  limits.output := 5; ASSERT((T.RenderWithin(page, v, limits, text, links, at) = T.Ok) & (text = "é149"));
+  limits.output := 4; ASSERT((T.RenderWithin(page, v, limits, text, links, at) = T.OutputLimit) & (at = -1) & (text = "é149"));
+  (* each, three values, and two further passes *)
+  limits.output := 5; limits.steps := 6; ASSERT(T.RenderWithin(page, v, limits, text, links, at) = T.Ok);
+  limits.steps := 5; text := "x"; ASSERT((T.RenderWithin(page, v, limits, text, links, at) = T.StepLimit) & (at = 15) & (text = "x"));
+  limits.steps := -1; ASSERT((T.RenderWithin(page, v, limits, text, links, at) = T.InvalidRange) & (text = "x"));
+  (* Empty loops inside empty loops stop at the step limit. *)
+  T.Reset(v); T.SetList(v, "l"); T.Reset(row);
+  FOR i := 1 TO 200 DO T.Add(v, "l", row) END;
+  ASSERT(Out("{{#each l}}{{/each}}ok") = "ok");
+  ASSERT(Out("{{#each l}}{{#each ../l}}{{#each ../../l}}{{/each}}{{/each}}{{/each}}") = Problem(T.StepLimit, -1));
+  Data;
+  (* 8 names that are looked through are one more step, so the first tag takes 17. *)
+  T.Reset(v); FOR i := 1 TO 128 DO T.SetInt(v, "n" + Text.FromInt(i), i) END; T.Defaults(limits);
+  ASSERT(T.Compile("{{n128}}{{n1}}", page, at) = T.Ok);
+  limits.steps := 18; ASSERT((T.RenderWithin(page, v, limits, text, links, at) = T.Ok) & (text = "1281"));
+  limits.steps := 17; ASSERT((T.RenderWithin(page, v, limits, text, links, at) = T.StepLimit) & (at = 8));
+  (* Fewer than 8 are kept for the next tag: 4 and 4 are a step, so the third tag is the fourth step. *)
+  ASSERT(T.Compile("{{n4}}{{n4}}{{n1}}", page, at) = T.Ok); limits.steps := 4; ASSERT(T.RenderWithin(page, v, limits, text, links, at) = T.Ok);
+  limits.steps := 3; ASSERT((T.RenderWithin(page, v, limits, text, links, at) = T.StepLimit) & (at = 12))
+END Limits;
+
+(* <xFrom> to <xTo> in this order, or the end tags the other way round. *)
+PROCEDURE Tags(from, to: INTEGER; end: BOOLEAN): STRING;
+VAR s: STRING; i: INTEGER;
+BEGIN
+  IF end THEN FOR i := to TO from BY -1 DO s := s + ("</x" + Text.FromInt(i) + ">") END
+  ELSE FOR i := from TO to DO s := s + ("<x" + Text.FromInt(i) + ">") END
+  END;
+  RETURN s
+END Tags;
+
+(* Many open elements, each with a name of its own. *)
+PROCEDURE Elements;
+VAR s, up, down: STRING; n: INTEGER;
+BEGIN
+  T.Reset(v); T.Set(v, "n", "1");
+  up := "<svg>" + Tags(1, 900, FALSE); down := Tags(1, 900, TRUE) + "</svg>";
+  ASSERT(Out(up + down) = up + down);
+  s := up + Tags(400, 900, TRUE) + Tags(400, 899, FALSE) + "<x900>" + down; ASSERT(Out(s) = s);
+  ASSERT(Refused(up + "</x899>", T.Markup, LEN(up) + 6));
+  ASSERT(Refused(up + Tags(301, 900, TRUE) + "</x299>", T.Markup, LEN(up) + LEN(Tags(301, 900, TRUE)) + 6));
+  (* A block may open and close any number of them, wherever it stands. *)
+  FOR n := 1 TO 60 DO
+    s := "<svg>" + Tags(1, n, FALSE); down := Tags(1, n, TRUE) + "</svg>";
+    ASSERT(Out(s + "{{#if n}}<g></g>{{else}}<g><g></g></g>{{/if}}" + down) = s + "<g></g>" + down);
+    ASSERT(Out(s + "{{#if n}}" + Tags(1, n, TRUE) + Tags(1, n, FALSE) + "{{/if}}" + down) = s + Tags(1, n, TRUE) + Tags(1, n, FALSE) + down);
+    ASSERT(Refused(s + "{{#if n}}</x" + Text.FromInt(n) + "><g>{{/if}}", T.UnsafeBlock, LEN(s) + 16 + LEN(Text.FromInt(n))))
+  END;
+  (* A block that closes and opens some of many leaves the same ones open as no block. *)
+  s := "<svg>" + Tags(1, 200, FALSE); down := Tags(1, 200, TRUE) + "</svg>"; T.Set(v, "n", "");
+  FOR n := 1 TO 200 DO
+    ASSERT(Out(s + "{{#if n}}" + Tags(n, 200, TRUE) + Tags(n, 200, FALSE) + "{{/if}}" + down) = s + down)
+  END;
+  (* Elements that may hold HTML count wherever they are in the list. *)
+  s := "<svg><desc>" + Tags(1, 200, FALSE); down := Tags(1, 200, TRUE) + "</desc>";
+  ASSERT(Refused(s + "<g/>", T.Markup, LEN(s) + 3)); ASSERT(Out(s + down + "<g/></svg>") = s + down + "<g/></svg>");
+  ASSERT(Refused(s + down + "<desc><g/>", T.Markup, LEN(s + down) + 9));
+  (* 8,192 characters of names with their two spaces, and then one more. *)
+  s := "<svg>" + Repeat("<g>", 2729); down := Repeat("</g>", 2729) + "</svg>"; ASSERT(Out(s + down) = s + down);
+  ASSERT(Refused(s + "<g>", T.TooDeep, LEN(s) + 2))
+END Elements;
+
+(* Attributes in blocks are listed once, however many blocks there are. *)
+PROCEDURE Attributes;
+VAR s, want: STRING; i: INTEGER;
+BEGIN
+  T.Reset(v); T.Set(v, "n", "1"); s := "<p"; want := "<p";
+  FOR i := 1 TO 300 DO
+    s := s + ("{{#if n}} a" + Text.FromInt(i) + "{{else}} b" + Text.FromInt(i) + "{{/if}}"); want := want + (" a" + Text.FromInt(i))
+  END;
+  ASSERT(Out(s + " c>") = want + " c>");
+  ASSERT(Refused(s + " a1>", T.Markup, LEN(s) + 3)); ASSERT(Refused(s + " b300>", T.Markup, LEN(s) + 5));
+  ASSERT(Refused("<p ab{{#if n}} abc{{else}} abd{{/if}} abd>", T.Markup, 41));
+  ASSERT(Refused("<p ab{{#if n}} abc{{else}} abd{{/if}} abc>", T.Markup, 41));
+  ASSERT(Refused("<p ab{{#if n}} abc{{/if}} ab>", T.Markup, 28))
+END Attributes;
+
+PROCEDURE main(): INTEGER;
+BEGIN
+  Elements; Attributes; Limits; T.Reset(v);
+  RETURN 0
+END main;
+END Main.

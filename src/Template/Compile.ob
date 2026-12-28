@@ -1,0 +1,356 @@
+MODULE Template;
+IMPORT M := Bytes.Managed, Text, U := Text.UTF8;
+
+(* Compiled code is a sequence of operations. Blocks carry the sizes of
+   their bodies, so a body is found and skipped without a search.
+
+     Literal, UrlLiteral   size:4 bytes
+     UrlBegin
+     Value                 mode:1 reference
+     If, Each              reference size:4 size:4 body else-body
+
+   A reference is optional:1 levels:1 position:4 size:1 name. *)
+CONST
+  opLiteral = 1; opUrlLiteral = 2; opUrlBegin = 3; opValue = 4; opIf = 5; opEach = 6;
+
+  tagValue = 1; tagIf = 2; tagEach = 3; tagElse = 4; tagEndIf = 5; tagEndEach = 6;
+  tagComment = 7; tagBraces = 8;
+
+  LiteralRoom = 1024;   (* LIMITS.md#blocks-for-copying *)
+
+TYPE
+  (** A template that `Compile` made. It does not change when a page is rendered, so one is enough for all pages. *)
+  Template* = RECORD
+    code: BYTES;
+    ready: BOOLEAN
+  END;
+
+  Tag = RECORD
+    kind, next: INTEGER;         (* next is the offset after the closing braces *)
+    levels: INTEGER;             (* how many "../" *)
+    optional: BOOLEAN;
+    name: STRING
+  END;
+
+  Block = RECORD
+    kind, at: INTEGER;
+    ref, before, body: BYTES;    (* before is the code that precedes the block *)
+    turned: BOOLEAN;             (* after {{else}} *)
+    start, end: Html             (* the page at the start, and at the end of the first body *)
+  END;
+
+  Compiler = RECORD
+    html: BOOLEAN;
+    h: Html;
+    code: BYTES;
+    literal: ARRAY LiteralRoom OF BYTE; used: INTEGER; inUrl: BOOLEAN;
+    depth, loops: INTEGER;
+    block: ARRAY MaxDepth OF Block
+  END;
+
+PROCEDURE At(source: STRING; at: INTEGER; word: STRING): BOOLEAN;
+VAR i: INTEGER; same: BOOLEAN;
+BEGIN
+  i := 0; same := LEN(word) <= LEN(source) - at;
+  WHILE same & (i < LEN(word)) DO same := source[at + i] = word[i]; INC(i) END;
+  RETURN same
+END At;
+
+PROCEDURE SkipSpace(source: STRING; VAR at: INTEGER);
+BEGIN
+  WHILE (at < LEN(source)) & IsSpace(source[at]) DO INC(at) END
+END SkipSpace;
+
+(* Read [../]name[?] into tag. at moves to the first character not used. *)
+PROCEDURE ReadReference(source: STRING; VAR at: INTEGER; VAR tag: Tag): INTEGER;
+VAR status: INTEGER;
+BEGIN
+  WHILE (tag.levels <= MaxDepth) & At(source, at, "../") DO INC(tag.levels); INC(at, 3) END;
+  WHILE (at < LEN(source)) & (LEN(tag.name) <= MaxNameLength) & NamePart(source[at]) DO
+    tag.name := tag.name + STR(source[at]); INC(at)
+  END;
+  IF ValidName(tag.name) THEN
+    status := Ok; tag.optional := At(source, at, "?");
+    IF tag.optional THEN INC(at) END
+  ELSE status := Syntax
+  END;
+  RETURN status
+END ReadReference;
+
+PROCEDURE Keyword(source: STRING; VAR at: INTEGER; word: STRING): BOOLEAN;
+VAR ok: BOOLEAN; next: INTEGER;
+BEGIN
+  next := at + LEN(word); ok := At(source, at, word);
+  IF ok & (next < LEN(source)) THEN ok := ~NamePart(source[next]) & (source[next] # "?") END;
+  IF ok THEN at := next END;
+  RETURN ok
+END Keyword;
+
+(* Read the tag whose "{{" is at start. On failure at names the character. *)
+PROCEDURE ReadTag(source: STRING; start: INTEGER; VAR tag: Tag; VAR at: INTEGER): INTEGER;
+VAR status, p: INTEGER; fresh: Tag;
+BEGIN
+  tag := fresh; status := Ok; p := start + 2;
+  IF At(source, p, "!") THEN
+    tag.kind := tagComment;
+    WHILE (p < LEN(source)) & ~At(source, p, "}}") DO INC(p) END
+  ELSIF At(source, p, "'{{'}}") THEN tag.kind := tagBraces; INC(p, 4)
+  ELSE
+    SkipSpace(source, p);
+    IF Keyword(source, p, "#if") THEN tag.kind := tagIf
+    ELSIF Keyword(source, p, "#each") THEN tag.kind := tagEach
+    ELSIF Keyword(source, p, "/if") THEN tag.kind := tagEndIf
+    ELSIF Keyword(source, p, "/each") THEN tag.kind := tagEndEach
+    ELSIF Keyword(source, p, "else") THEN tag.kind := tagElse
+    ELSE tag.kind := tagValue
+    END;
+    IF tag.kind <= tagEach THEN SkipSpace(source, p); status := ReadReference(source, p, tag) END;
+    SkipSpace(source, p)
+  END;
+  tag.next := p + 2;
+  IF At(source, p, "}}") & (status = Ok) THEN (* complete *)
+  ELSIF p >= LEN(source) THEN status := Truncated; at := start
+  ELSE status := Syntax; at := p
+  END;
+  RETURN status
+END ReadTag;
+
+PROCEDURE Flush(VAR c: Compiler);
+VAR part: BYTES;
+BEGIN
+  IF c.used > 0 THEN
+    ASSERT(M.Freeze(c.literal, c.used, part) = M.Ok);
+    IF c.inUrl THEN c.code := Take(c.code) + Byte(opUrlLiteral) + Word(c.used) + part
+    ELSE c.code := Take(c.code) + Byte(opLiteral) + Word(c.used) + part
+    END;
+    c.used := 0
+  END
+END Flush;
+
+PROCEDURE Literal(VAR c: Compiler; ch: CHAR; at: INTEGER): INTEGER;
+VAR status: INTEGER; url: BOOLEAN;
+BEGIN
+  status := Ok; url := FALSE;
+  IF c.html THEN
+    status := Step(c.h, ch, at); url := InUrl(c.h);
+  END;
+  IF status = Ok THEN
+    (* The quotes around a URL are not part of it. *)
+    IF c.inUrl & ~url THEN Flush(c); c.inUrl := FALSE END;
+    IF c.used > LiteralRoom - 4 THEN Flush(c) END;
+    ASSERT(U.Encode(c.literal, c.used, ORD(ch)) = U.Ok);
+    IF url & ~c.inUrl THEN Flush(c); c.code := Take(c.code) + Byte(opUrlBegin); c.inUrl := TRUE END
+  END;
+  RETURN status
+END Literal;
+
+PROCEDURE Reference(tag: Tag; at: INTEGER): BYTES;
+VAR name: BYTES;
+BEGIN
+  ASSERT(Encode(tag.name, MaxNameLength, name));
+  RETURN Byte(ORD(tag.optional)) + Byte(tag.levels) + Word(at) + Byte(LEN(name)) + name
+END Reference;
+
+PROCEDURE Value(VAR c: Compiler; tag: Tag; at: INTEGER): INTEGER;
+VAR status, mode: INTEGER;
+BEGIN
+  status := Ok; mode := AttrRefused;
+  IF c.html THEN
+    status := PlaceValue(c.h, at); mode := AttrPlain;
+    IF InUrl(c.h) THEN
+      IF c.h.query = qYes THEN mode := AttrQuery ELSE mode := AttrUrl END
+    END
+  END;
+  IF status = Ok THEN
+    Flush(c);
+    c.code := Take(c.code) + Byte(opValue) + Byte(mode) + Reference(tag, at)
+  END;
+  RETURN status
+END Value;
+
+PROCEDURE OpenBlock(VAR c: Compiler; tag: Tag; at: INTEGER): INTEGER;
+VAR status: INTEGER; fresh: Block;
+BEGIN
+  status := Ok;
+  IF c.depth = MaxDepth THEN status := TooDeep
+  ELSIF c.html THEN status := PlaceBlock(c.h, tag.kind = tagEach)
+  END;
+  IF status = Ok THEN
+    Flush(c);
+    c.block[c.depth] := fresh;
+    c.block[c.depth].kind := tag.kind; c.block[c.depth].at := at;
+    c.block[c.depth].ref := Reference(tag, at);
+    c.block[c.depth].before := Take(c.code);
+    c.block[c.depth].start := c.h;
+    INC(c.depth);
+    IF tag.kind = tagEach THEN INC(c.loops); c.h.plainAt := -1 END
+  END;
+  RETURN status
+END OpenBlock;
+
+(* End the first body: at {{else}}, or at the end of a block without one. *)
+PROCEDURE Turn(VAR c: Compiler; VAR b: Block): INTEGER;
+VAR status: INTEGER;
+BEGIN
+  status := Ok;
+  IF b.turned THEN status := Syntax
+  ELSIF c.html THEN
+    status := PlaceBlock(c.h, b.kind = tagEach);
+    (* The body of a loop must lead back to its own start. *)
+    IF (status = Ok) & (b.kind = tagEach) THEN status := JoinLoop(c.h, b.start) END
+  END;
+  IF status = Ok THEN
+    Flush(c);
+    b.turned := TRUE; b.body := Take(c.code); b.end := c.h;
+    IF b.kind = tagEach THEN DEC(c.loops) END;
+    IF c.html THEN c.h := b.start; c.inUrl := InUrl(c.h) END
+  END;
+  RETURN status
+END Turn;
+
+PROCEDURE CloseBlock(VAR c: Compiler; VAR b: Block): INTEGER;
+VAR status, op: INTEGER; other: BYTES;
+BEGIN
+  status := Ok;
+  IF ~b.turned THEN status := Turn(c, b)
+  ELSIF c.html THEN status := PlaceBlock(c.h, b.kind = tagEach)
+  END;
+  IF (status = Ok) & c.html THEN status := Join(c.h, b.end) END;
+  IF status = Ok THEN
+    Flush(c); other := Take(c.code);
+    IF b.kind = tagIf THEN op := opIf ELSE op := opEach END;
+    c.code := Take(b.before) + Byte(op) + b.ref + Word(LEN(b.body)) + Word(LEN(other)) + b.body + other;
+    IF c.html THEN c.inUrl := InUrl(c.h) END;
+    DEC(c.depth)
+  END;
+  RETURN status
+END CloseBlock;
+
+PROCEDURE Apply(VAR c: Compiler; tag: Tag; at: INTEGER): INTEGER;
+VAR status: INTEGER;
+BEGIN
+  status := Ok;
+  IF tag.kind = tagComment THEN (* no effect *)
+  ELSIF tag.kind = tagBraces THEN
+    status := Literal(c, "{", at);
+    IF status = Ok THEN status := Literal(c, "{", at) END
+  ELSIF tag.kind <= tagEach THEN
+    (* "../" may not climb past the values given to Render. *)
+    IF tag.levels > c.loops THEN status := Syntax
+    ELSIF tag.kind = tagValue THEN status := Value(c, tag, at)
+    ELSE status := OpenBlock(c, tag, at)
+    END
+  ELSIF c.depth = 0 THEN status := Syntax
+  ELSIF tag.kind = tagElse THEN status := Turn(c, c.block[c.depth - 1])
+  ELSIF (tag.kind = tagEndIf) = (c.block[c.depth - 1].kind = tagIf) THEN
+    status := CloseBlock(c, c.block[c.depth - 1])
+  ELSE status := Syntax
+  END;
+  RETURN status
+END Apply;
+
+(* Does the line starting at start hold one block tag or comment and nothing
+   else? Then it leaves no trace, and next is the start of the line after it. *)
+PROCEDURE Standalone(source: STRING; start: INTEGER; VAR open, next: INTEGER; VAR tag: Tag): BOOLEAN;
+VAR p, at: INTEGER; alone: BOOLEAN;
+BEGIN
+  p := start;
+  WHILE (p < LEN(source)) & ((source[p] = " ") OR (source[p] = "\t")) DO INC(p) END;
+  open := p; alone := At(source, p, "{{");
+  IF alone THEN alone := ReadTag(source, p, tag, at) = Ok END;
+  IF alone THEN
+    alone := (tag.kind # tagValue) & (tag.kind # tagBraces);
+    p := tag.next;
+    WHILE (p < LEN(source)) & ((source[p] = " ") OR (source[p] = "\t")) DO INC(p) END;
+    IF At(source, p, "\r\n") THEN INC(p, 2)
+    ELSIF At(source, p, "\n") THEN INC(p)
+    ELSIF p < LEN(source) THEN alone := FALSE
+    END;
+    next := p
+  END;
+  RETURN alone
+END Standalone;
+
+PROCEDURE Run(source: STRING; VAR c: Compiler; VAR at: INTEGER): INTEGER;
+VAR p, open, next, status: INTEGER; tag: Tag;
+BEGIN
+  status := Ok; p := 0;
+  WHILE (status = Ok) & (p < LEN(source)) DO
+    at := p;
+    IF ((p = 0) OR (source[p - 1] = "\n")) & Standalone(source, p, open, next, tag) THEN
+      at := open; status := Apply(c, tag, at); p := next
+    ELSIF At(source, p, "{{") THEN
+      status := ReadTag(source, p, tag, at);
+      IF status = Ok THEN status := Apply(c, tag, at); p := tag.next END
+    ELSE status := Literal(c, source[p], at); INC(p)
+    END;
+    IF (status # Ok) & (c.h.problemAt >= 0) THEN at := c.h.problemAt END
+  END;
+  IF status = Ok THEN
+    IF c.depth > 0 THEN status := Truncated; at := c.block[c.depth - 1].at
+    ELSIF c.html & ~Complete(c.h) THEN status := Truncated; at := c.h.tagAt
+    ELSE Flush(c); at := -1
+    END
+  END;
+  RETURN status
+END Run;
+
+PROCEDURE CompileAs(source: STRING; html: BOOLEAN; VAR template: Template; VAR at: INTEGER): INTEGER;
+VAR c: Compiler; status: INTEGER;
+BEGIN
+  at := -1;
+  IF LEN(source) > MaxSource THEN status := TooLarge
+  ELSE
+    c.html := html; StartHtml(c.h);
+    status := Run(source, c, at);
+    IF status = Ok THEN template.code := c.code; template.ready := TRUE END
+  END;
+  RETURN status
+END CompileAs;
+
+(** Makes a template from HTML: a whole page, or a piece for a place where a browser expects ordinary text.
+
+    Ok, or what is wrong with the template: Syntax, Truncated, TooLarge, TooDeep, Markup, or one of the names that begin with
+    Unsafe. `at` is then the place in `source`, in characters from 0, or -1 if there is none, and `Explain` puts it in words.
+    `template` changes only on Ok. Since a template is part of your program, a test that compiles them all finds each of these. *)
+PROCEDURE Compile*(source: STRING; VAR template: Template; VAR at: INTEGER): INTEGER;
+BEGIN
+  RETURN CompileAs(source, TRUE, template, at)
+END Compile;
+
+(** Makes a template for plain text, such as a mail. Values are copied as they are, so **never send the result to a browser as
+    HTML**. Ok, Syntax, Truncated, TooLarge or TooDeep. `at` and `template` are as with `Compile`. *)
+PROCEDURE CompilePlainText*(source: STRING; VAR template: Template; VAR at: INTEGER): INTEGER;
+BEGIN
+  RETURN CompileAs(source, FALSE, template, at)
+END CompilePlainText;
+
+(** One sentence for a person, such as "line 3, column 7: {{nmae}}: no value was set for this name". `source` is the text that
+    was compiled, and `status` and `at` are what `Compile`, `Render` or `Next` gave. *)
+PROCEDURE Explain*(source: STRING; status, at: INTEGER): STRING;
+VAR result, reason: STRING; line, column, i, end: INTEGER; tag: Tag;
+BEGIN
+  reason := Describe(status);
+  IF (status # Ok) & (at >= 0) & (at <= LEN(source)) THEN
+    line := 1; column := 1;
+    FOR i := 0 TO at - 1 DO
+      IF source[i] = "\n" THEN INC(line); column := 1 ELSE INC(column) END
+    END;
+    result := "line " + Text.FromInt(line) + ", column " + Text.FromInt(column) + ": ";
+    IF At(source, at, "{{") THEN
+      end := at;
+      WHILE (end < LEN(source)) & (end - at < 80) & (source[end] # "\n") & ~At(source, end, "}}") DO   (* LIMITS.md#quoted-tag *)
+        result := result + STR(source[end]); INC(end)
+      END;
+      IF At(source, end, "}}") THEN result := result + "}}: " ELSE result := result + "...: " END;
+      (* Block tags have this status for the page's place, values only for this. *)
+      IF status = UnsafeBlock THEN
+        IF (ReadTag(source, at, tag, i) = Ok) & (tag.kind = tagValue) THEN
+          reason := "an earlier or repeated block decides whether this value follows a ? or # in the URL"
+        END
+      END
+    END
+  END;
+  RETURN result + reason
+END Explain;
+END Template.

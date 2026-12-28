@@ -1,0 +1,527 @@
+MODULE Template;
+IMPORT Text;
+
+(* Follow literal HTML one character at a time, as a browser's tokenizer does,
+   to know what a value placed next would mean. Text whose meaning depends on
+   more than the tokenizer sees (SVG, select, noscript) is held to rules under
+   which every reading agrees, and is refused otherwise. *)
+CONST
+  sText = 0; sTagOpen = 1; sEndOpen = 2; sTagName = 3; sSpace = 4; sGap = 5;
+  sSlash = 6; sAttrName = 7; sAfterName = 8; sBeforeValue = 9; sQuoted = 10;
+  sUnquoted = 11; sAfterQuoted = 12; sDeclare = 13; sComment = 14; sBogus = 15;
+  sRaw = 16;
+
+  (* inside a comment *)
+  cBody = 0; cDash = 1; cEnd = 2; cBang = 3; cStart = 4; cStartDash = 5;
+
+  RelNone = 0; RelSafe = 1; RelOther = 2;
+
+  (* Has the template written "?" or "#" earlier in this URL? Along one path the
+     answer only ever moves towards yes. *)
+  qNo = 0; qYes = 1; qUndecided = 2;
+
+  WordRoom = 128;      (* longest tag or attribute name *)   (* LIMITS.md#longest-html-name *)
+  NamesRoom = 8192;    (* attribute names of one tag, or names of open SVG elements *)   (* LIMITS.md#names-in-a-tag *)
+  (* A larger one makes each end tag slower, a smaller one the moves more frequent. *)
+  NearRoom = 256;      (* LIMITS.md#blocks-for-copying *)
+
+TYPE Html = RECORD
+  state: INTEGER;
+  tagAt: INTEGER;             (* where the current tag, comment or element began *)
+  problemAt: INTEGER;         (* a better place for a failure than here, or -1 *)
+  tag: STRING; end: BOOLEAN;  (* the tag being read *)
+  attr, names: STRING;        (* its current attribute, and all of them *)
+  bare: BOOLEAN;              (* a gap after an unquoted value, where "/" would extend it *)
+  quote: CHAR; kind: INTEGER;
+  value: STRING;              (* the value of rel *)
+  rel: INTEGER; refresh: BOOLEAN; contentAt, hrefAt: INTEGER;
+  url: Url; oddRef, urlSlot: BOOLEAN;
+  badScheme: BOOLEAN;         (* on some path the template itself wrote a scheme that no value may follow *)
+  query: INTEGER;
+  plainAt: INTEGER;           (* the first value placed at qNo since the innermost loop began, or -1 *)
+  inRef: BOOLEAN; ref: STRING; (* an unfinished character reference *)
+  comment: INTEGER;
+  raw, tail: STRING; inTail, strict, scriptOpen: BOOLEAN;
+  (* Open elements from the outermost svg or math: far and then near. Only near,
+     which stays short, is copied when an element ends. *)
+  far, near: STRING;
+  holders: INTEGER;           (* how many of them may hold HTML *)
+  select, noscript: BOOLEAN
+END;
+
+PROCEDURE StartHtml(VAR h: Html);
+VAR fresh: Html;
+BEGIN
+  h := fresh; h.tagAt := -1; h.problemAt := -1; h.contentAt := -1; h.hrefAt := -1; h.plainAt := -1
+END StartHtml;
+
+PROCEDURE IsSpace(c: CHAR): BOOLEAN;
+BEGIN
+  RETURN (c = " ") OR (c = "\n") OR (c = "\t") OR (c = "\r") OR (c = 0CX)
+END IsSpace;
+
+(* Characters that some tools take for a space, and HTML does not. *)
+PROCEDURE FalseSpace(c: CHAR): BOOLEAN;
+VAR n: INTEGER;
+BEGIN
+  n := ORD(c);
+  RETURN (n < 32) & ~IsSpace(c) OR (n >= 127) & (n <= 160) OR (n = 1680H) OR (n = 180EH)
+         OR (n >= 2000H) & (n <= 200FH) OR (n = 2028H) OR (n = 2029H) OR (n = 202FH)
+         OR (n = 205FH) OR (n = 3000H) OR (n = 0FEFFH)
+END FalseSpace;
+
+PROCEDURE Grow(VAR s: STRING; c: CHAR; room: INTEGER): INTEGER;
+VAR status: INTEGER;
+BEGIN
+  IF LEN(s) < room THEN s := s + STR(c); status := Ok ELSE status := Markup END;
+  RETURN status
+END Grow;
+
+(* Does the reference spell "?" or "#"? Its leading zeros were dropped. A number
+   ends at the first character that is not a digit, with or without ";". *)
+PROCEDURE QueryRef(ref: STRING; closed: BOOLEAN): BOOLEAN;
+VAR c: CHAR; yes: BOOLEAN;
+BEGIN
+  yes := closed & ((ref = "quest") OR (ref = "num"));
+  IF Text.StartsWith(ref, "#63") OR Text.StartsWith(ref, "#35") THEN
+    yes := LEN(ref) = 3;
+    IF ~yes THEN yes := ~IsDigit(ref[3]) END
+  ELSIF (LEN(ref) >= 4) & (Lower(ref[1]) = "x")   (* LIMITS.md#fixed-by-the-standard *)
+        & ((ref[2] = "3") & (Lower(ref[3]) = "f") OR (ref[2] = "2") & (ref[3] = "3")) THEN
+    yes := LEN(ref) = 4;
+    IF ~yes THEN c := Lower(ref[4]); yes := ~IsDigit(c) & ((c < "a") OR (c > "f")) END
+  END;
+  RETURN yes
+END QueryRef;
+
+(* Follow character references in text and quoted values. In a URL whose
+   scheme is still open only &amp; is understood; oddRef marks any other. *)
+PROCEDURE TrackRef(VAR h: Html; c: CHAR);
+VAR inUrl, url: BOOLEAN;
+BEGIN
+  inUrl := (h.state = sQuoted) & (h.kind = AttrUrl);
+  url := (h.state = sQuoted) & (h.kind = AttrUrl) & (h.url.state # UrlSettled) & (h.url.state # UrlBad);
+  IF h.inRef THEN
+    IF IsLetter(c) OR IsDigit(c) OR (c = "#") & (h.ref = "") THEN
+      (* No reference that matters here is longer, except a padded number. *)
+      IF (c = "0") & ((h.ref = "#") OR (h.ref = "#x") OR (h.ref = "#X")) THEN (* padding *)
+      ELSIF LEN(h.ref) < 40 THEN h.ref := h.ref + STR(c) END   (* LIMITS.md#longest-reference *)
+    ELSE
+      h.inRef := FALSE;
+      IF inUrl & QueryRef(h.ref, c = ";") THEN h.query := qYes; h.url.state := UrlSettled
+      ELSIF url THEN
+        IF (h.ref = "") OR (h.ref = "amp") & (c = ";") THEN h.url.state := UrlSettled
+        ELSE h.oddRef := TRUE; h.url.state := UrlUnknown
+        END
+      END;
+      url := url & (c # ";")
+    END
+  END;
+  IF c = "&" THEN h.inRef := TRUE; h.ref := ""
+  ELSIF ~h.inRef THEN
+    IF inUrl & ((c = "?") OR (c = "#")) THEN h.query := qYes END;
+    IF url THEN UrlStep(h.url, c, TRUE); h.badScheme := h.badScheme OR (h.url.state = UrlBad) END
+  END
+END TrackRef;
+
+PROCEDURE StartTag(VAR h: Html; c: CHAR; end: BOOLEAN);
+BEGIN
+  h.tag := STR(Lower(c)); h.end := end; h.state := sTagName;
+  h.attr := ""; h.names := " "; h.kind := AttrRefused; h.bare := FALSE;
+  h.rel := RelNone; h.refresh := FALSE; h.contentAt := -1; h.hrefAt := -1
+END StartTag;
+
+(* The attribute's name is complete. Browsers keep the first of two equal
+   names, so a second one would make the value mean nothing or mislead. *)
+PROCEDURE NameDone(VAR h: Html): INTEGER;
+VAR status: INTEGER;
+BEGIN
+  IF Listed(h.names, h.attr) OR (LEN(h.names) > NamesRoom) THEN status := Markup
+  ELSE
+    status := Ok; h.names := h.names + (h.attr + " ");
+    IF h.attr = "http-equiv" THEN h.refresh := TRUE END
+  END;
+  RETURN status
+END NameDone;
+
+PROCEDURE StartValue(VAR h: Html);
+VAR fresh: Url;
+BEGIN
+  h.kind := Classify(h.tag, h.attr); h.value := "";
+  h.url := fresh; h.oddRef := FALSE; h.urlSlot := FALSE; h.badScheme := FALSE; h.inRef := FALSE; h.query := qNo
+END StartValue;
+
+PROCEDURE ValueChar(VAR h: Html; c: CHAR);
+BEGIN
+  IF h.state = sQuoted THEN TrackRef(h, c) END;
+  IF (h.attr = "rel") & (LEN(h.value) < WordRoom) THEN h.value := h.value + STR(Lower(c)) END
+END ValueChar;
+
+PROCEDURE EndValue(VAR h: Html);
+BEGIN
+  h.inRef := FALSE;
+  IF h.attr = "rel" THEN
+    IF Listed(SafeRels, h.value) THEN h.rel := RelSafe ELSE h.rel := RelOther END
+  END
+END EndValue;
+
+(* These elements of SVG and MathML may hold HTML, where "/>" closes nothing. *)
+PROCEDURE HoldsHtml(tag: STRING): BOOLEAN;
+BEGIN
+  RETURN (tag = "foreignobject") OR (tag = "desc") OR (tag = "math")
+END HoldsHtml;
+
+PROCEDURE IsOpen(h: Html): BOOLEAN;
+BEGIN
+  RETURN (h.near # "") OR (h.far # "")
+END IsOpen;
+
+PROCEDURE SameOpen(a, b: Html): BOOLEAN;
+BEGIN
+  RETURN (a.near = b.near) & (a.far = b.far) OR (a.far + a.near = b.far + b.near)
+END SameOpen;
+
+PROCEDURE PushOpen(VAR h: Html): INTEGER;
+VAR status: INTEGER;
+BEGIN
+  status := Ok;
+  IF LEN(h.near) >= NearRoom THEN h.far := h.far + h.near; h.near := "" END;
+  h.near := h.near + (" " + h.tag + " ");
+  IF HoldsHtml(h.tag) THEN INC(h.holders) END;
+  IF LEN(h.far) + LEN(h.near) > NamesRoom THEN status := TooDeep END;
+  RETURN status
+END PushOpen;
+
+PROCEDURE PopOpen(VAR h: Html): INTEGER;
+VAR name, rest: STRING; keep, status: INTEGER;
+BEGIN
+  name := " " + h.tag + " ";
+  IF (LEN(h.near) < LEN(name)) & (h.far # "") THEN
+    keep := LEN(h.far) - NearRoom; IF keep < 0 THEN keep := 0 END;
+    ASSERT(Text.Substr(h.far, keep, LEN(h.far) - keep, rest) & Text.Substr(h.far, 0, keep, h.far));
+    h.near := rest + h.near
+  END;
+  IF Text.RemoveSuffix(h.near, name, rest) THEN
+    h.near := rest; status := Ok;
+    IF HoldsHtml(h.tag) THEN DEC(h.holders) END
+  ELSE status := Markup
+  END;
+  RETURN status
+END PopOpen;
+
+(* A start tag is complete. closed says that it ended in "/>". *)
+PROCEDURE FinishStart(VAR h: Html; closed: BOOLEAN): INTEGER;
+VAR status: INTEGER; void: BOOLEAN;
+BEGIN
+  status := Ok; void := Listed(VoidTags, h.tag);
+  IF (h.tag = "meta") & h.refresh & (h.contentAt >= 0) THEN
+    status := UnsafeAttribute; h.problemAt := h.contentAt
+  ELSIF (h.tag = "link") & (h.rel # RelSafe) & (h.hrefAt >= 0) THEN
+    status := UnsafeAttribute; h.problemAt := h.hrefAt
+  ELSIF (h.tag = "plaintext") OR (h.tag = "noscript") & h.noscript THEN status := Markup
+  ELSIF closed & ~void & IsOpen(h) & (Listed(RawTags, h.tag) OR (h.holders > 0)) THEN status := Markup
+  ELSE
+    IF h.tag = "select" THEN h.select := TRUE ELSIF h.tag = "noscript" THEN h.noscript := TRUE END;
+    IF ~closed & ~void & (IsOpen(h) OR (h.tag = "svg") OR (h.tag = "math")) THEN status := PushOpen(h) END;
+    IF Listed(RawTags, h.tag) THEN
+      h.state := sRaw; h.raw := h.tag; h.inTail := FALSE; h.scriptOpen := FALSE;
+      h.strict := (h.tag # "script") & (h.tag # "style") OR IsOpen(h) OR h.select
+    END
+  END;
+  RETURN status
+END FinishStart;
+
+PROCEDURE FinishTag(VAR h: Html; closed: BOOLEAN): INTEGER;
+VAR status: INTEGER;
+BEGIN
+  h.state := sText; h.inRef := FALSE;
+  IF h.end THEN
+    status := Ok; h.raw := "";
+    IF h.tag = "select" THEN h.select := FALSE ELSIF h.tag = "noscript" THEN h.noscript := FALSE END;
+    IF IsOpen(h) THEN status := PopOpen(h) END
+  ELSE status := FinishStart(h, closed)
+  END;
+  RETURN status
+END FinishTag;
+
+(* Between attributes. An end tag has none: browsers skip them, but some
+   tools then miss the end of a script. *)
+PROCEDURE InTag(VAR h: Html; c: CHAR): INTEGER;
+VAR status: INTEGER;
+BEGIN
+  status := Ok;
+  IF IsSpace(c) THEN
+    h.bare := FALSE;
+    IF h.state # sAfterName THEN h.state := sSpace END
+  ELSIF c = ">" THEN status := FinishTag(h, FALSE)
+  ELSIF h.end OR h.bare THEN status := Markup
+  ELSIF c = "/" THEN h.state := sSlash
+  ELSIF (h.state = sGap) OR (c = "\"") OR (c = "'") OR (c = "<") OR (c = "=") THEN status := Markup
+  ELSE h.state := sAttrName; h.attr := STR(Lower(c))
+  END;
+  RETURN status
+END InTag;
+
+(* A comment ends at "-->". Browsers also end one at "<!-->", "<!--->" and
+   "--!>", but other HTML tools do not, so those three are refused. *)
+PROCEDURE CommentStep(VAR h: Html; c: CHAR): INTEGER;
+VAR next, status: INTEGER;
+BEGIN
+  next := cBody; status := Ok;
+  IF (c = ">") & (h.comment = cEnd) THEN h.state := sText
+  ELSIF (c = ">") & (h.comment # cBody) & (h.comment # cDash) THEN status := Markup
+  ELSIF c = "-" THEN
+    CASE h.comment OF
+      cBody, cBang: next := cDash
+    | cDash, cEnd, cStartDash: next := cEnd
+    | cStart: next := cStartDash
+    END
+  ELSIF (c = "!") & (h.comment = cEnd) THEN next := cBang
+  END;
+  h.comment := next;
+  RETURN status
+END CommentStep;
+
+(* Inside script, style, title and the like only the matching end tag counts.
+   tail is the text since the last "<" while it could still be that tag. *)
+PROCEDURE RawStep(VAR h: Html; c: CHAR): INTEGER;
+VAR status: INTEGER; stop: BOOLEAN;
+BEGIN
+  status := Ok;
+  stop := IsSpace(c) OR (c = "/") OR (c = ">");
+  IF h.inTail & stop & (h.tail = "/" + h.raw) THEN
+    StartTag(h, h.raw[0], TRUE); h.tag := h.raw; h.inTail := FALSE; h.inRef := FALSE;
+    status := InTag(h, c)
+  ELSIF h.inTail & h.noscript & (h.tail = "/noscript") THEN status := Markup
+  ELSIF h.inTail & stop & h.scriptOpen & (h.tail = "script") THEN
+    (* After <!-- a nested <script hides the next end tag from a browser. *)
+    status := Markup
+  ELSE
+    IF h.inTail THEN
+      IF (IsLetter(c) OR (c = "/") OR (c = "!") OR (c = "-")) & (LEN(h.tail) < WordRoom) THEN
+        h.tail := h.tail + STR(Lower(c));
+        IF (h.raw = "script") & (h.tail = "!--") THEN h.scriptOpen := TRUE; h.inTail := FALSE END
+      ELSE h.inTail := FALSE
+      END;
+      IF h.strict & ~(h.inTail & Text.StartsWith("/" + h.raw, h.tail)) THEN status := Markup END
+    ELSIF (h.raw = "title") OR (h.raw = "textarea") THEN TrackRef(h, c)
+    END;
+    IF c = "<" THEN h.inTail := TRUE; h.tail := ""; h.inRef := FALSE END
+  END;
+  RETURN status
+END RawStep;
+
+(* Advance over one literal character at source offset at. *)
+PROCEDURE Step(VAR h: Html; c: CHAR; at: INTEGER): INTEGER;
+VAR status: INTEGER;
+BEGIN
+  status := Ok;
+  (* With scripting on, noscript is raw text up to its end tag. No tag, comment
+     or raw text within it may hold that end tag, so both readings agree. *)
+  IF (c = 0X) OR (h.state >= sTagName) & (h.state <= sAfterQuoted) & (h.state # sQuoted) & FalseSpace(c)
+     OR h.noscript & (c = "<") & (h.state # sText) & (h.state # sRaw) THEN status := Markup
+  ELSE
+    IF h.state = sTagOpen THEN
+      IF IsLetter(c) THEN StartTag(h, c, FALSE)
+      ELSIF c = "/" THEN h.state := sEndOpen
+      ELSIF c = "!" THEN h.state := sDeclare; h.tail := ""
+      ELSIF c = "?" THEN h.state := sBogus
+      ELSE h.state := sText; status := Step(h, c, at)
+      END
+    ELSIF h.state = sText THEN
+      IF c = "<" THEN h.state := sTagOpen; h.tagAt := at; h.inRef := FALSE
+      ELSE TrackRef(h, c)
+      END
+    ELSIF h.state = sEndOpen THEN
+      IF IsLetter(c) THEN StartTag(h, c, TRUE)
+      ELSIF c = ">" THEN h.state := sText
+      ELSE h.state := sBogus
+      END
+    ELSIF h.state = sTagName THEN
+      IF IsSpace(c) OR (c = "/") OR (c = ">") THEN status := InTag(h, c)
+      ELSIF c = "<" THEN status := Markup
+      ELSE status := Grow(h.tag, Lower(c), WordRoom)
+      END
+    ELSIF (h.state = sSpace) OR (h.state = sGap) OR (h.state = sAfterQuoted) THEN
+      status := InTag(h, c)
+    ELSIF h.state = sSlash THEN
+      IF c = ">" THEN status := FinishTag(h, TRUE)
+      ELSE h.state := sSpace; status := InTag(h, c)
+      END
+    ELSIF h.state = sAttrName THEN
+      IF IsSpace(c) OR (c = "/") OR (c = ">") OR (c = "=") THEN
+        status := NameDone(h);
+        IF status = Ok THEN
+          IF c = "=" THEN h.state := sBeforeValue
+          ELSIF IsSpace(c) THEN h.state := sAfterName
+          ELSE status := InTag(h, c)
+          END
+        END
+      ELSIF (c = "\"") OR (c = "'") OR (c = "<") THEN status := Markup
+      ELSE status := Grow(h.attr, Lower(c), WordRoom)
+      END
+    ELSIF h.state = sAfterName THEN
+      IF c = "=" THEN h.state := sBeforeValue ELSE status := InTag(h, c) END
+    ELSIF h.state = sBeforeValue THEN
+      IF IsSpace(c) THEN (* still before it *)
+      ELSIF c = ">" THEN status := Markup
+      ELSE
+        StartValue(h);
+        IF (c = "\"") OR (c = "'") THEN h.state := sQuoted; h.quote := c
+        ELSE h.state := sUnquoted; status := Step(h, c, at)
+        END
+      END
+    ELSIF h.state = sUnquoted THEN
+      IF IsSpace(c) OR (c = ">") THEN EndValue(h); status := InTag(h, c)
+      ELSIF (c = "\"") OR (c = "'") OR (c = "=") OR (c = "<") OR (c = "`") THEN status := Markup
+      ELSE ValueChar(h, c)
+      END
+    ELSIF h.state = sQuoted THEN
+      IF c = h.quote THEN TrackRef(h, " ") ELSE ValueChar(h, c) END;
+      IF h.oddRef & h.urlSlot THEN status := UnsafeReference
+      ELSIF c = h.quote THEN EndValue(h); h.state := sAfterQuoted
+      END
+    ELSIF h.state = sDeclare THEN
+      IF (c = "-") & (h.tail = "-") THEN h.state := sComment; h.comment := cStart
+      ELSIF (c = "-") & (h.tail = "") THEN h.tail := "-"
+      ELSIF c = "[" THEN status := Markup
+      ELSIF c = ">" THEN h.state := sText
+      ELSE h.state := sBogus
+      END
+    ELSIF h.state = sComment THEN status := CommentStep(h, c)
+    ELSIF h.state = sBogus THEN
+      IF c = ">" THEN h.state := sText END
+    ELSE status := RawStep(h, c)
+    END
+  END;
+  RETURN status
+END Step;
+
+PROCEDURE InUrl(h: Html): BOOLEAN;
+BEGIN
+  RETURN (h.state = sQuoted) & (h.kind = AttrUrl)
+END InUrl;
+
+(* May a value stand here? Remember it where later text can still spoil it. *)
+PROCEDURE PlaceValue(VAR h: Html; at: INTEGER): INTEGER;
+VAR status: INTEGER;
+BEGIN
+  status := Ok;
+  IF h.noscript THEN status := UnsafeElement
+  ELSIF h.state = sText THEN
+    IF h.inRef THEN status := UnsafeReference END
+  ELSIF h.state = sRaw THEN
+    IF (h.raw # "title") & (h.raw # "textarea") THEN status := UnsafeElement
+    ELSIF h.inTail THEN status := UnsafeName
+    ELSIF h.inRef THEN status := UnsafeReference
+    END
+  ELSIF (h.state = sDeclare) OR (h.state = sComment) OR (h.state = sBogus) THEN status := UnsafeComment
+  ELSIF (h.state = sBeforeValue) OR (h.state = sUnquoted) THEN status := UnsafeUnquoted
+  ELSIF h.state # sQuoted THEN status := UnsafeName
+  ELSIF h.kind = AttrRefused THEN status := UnsafeAttribute
+  ELSIF h.inRef THEN status := UnsafeReference
+  ELSE
+    IF h.attr = "content" THEN h.contentAt := at
+    ELSIF h.attr = "href" THEN h.hrefAt := at
+    END;
+    IF h.kind = AttrUrl THEN
+      h.urlSlot := TRUE;
+      IF (h.query = qNo) & (h.plainAt < 0) THEN h.plainAt := at END;
+      IF h.badScheme THEN status := UnsafeURL
+      ELSIF h.query = qUndecided THEN status := UnsafeBlock
+      ELSIF h.oddRef THEN status := UnsafeReference
+      ELSIF h.url.state # UrlSettled THEN h.url.state := UrlUnknown
+      END
+    END
+  END;
+  RETURN status
+END PlaceValue;
+
+(* A block starts, turns or ends here. Within a tag whole attributes may be
+   conditional: h then demands a space before anything that follows. *)
+PROCEDURE PlaceBlock(VAR h: Html; repeats: BOOLEAN): INTEGER;
+VAR status: INTEGER;
+BEGIN
+  status := Ok;
+  IF h.inRef OR h.end & (h.state # sText) THEN status := UnsafeBlock
+  ELSIF h.state = sRaw THEN
+    IF h.inTail THEN status := UnsafeBlock END
+  ELSIF h.state = sComment THEN
+    IF h.comment # cBody THEN status := UnsafeBlock END
+  ELSIF (h.state = sText) OR (h.state = sQuoted) OR (h.state = sBogus) THEN (* anywhere inside *)
+  ELSIF repeats THEN status := UnsafeBlock
+  ELSIF h.state = sAttrName THEN status := NameDone(h); h.state := sGap
+  ELSIF h.state = sUnquoted THEN EndValue(h); h.state := sGap; h.bare := TRUE
+  ELSIF (h.state = sTagName) OR (h.state = sAfterQuoted) OR (h.state = sGap) THEN h.state := sGap
+  ELSIF (h.state = sSpace) OR (h.state = sAfterName) THEN h.state := sSpace
+  ELSE status := UnsafeBlock
+  END;
+  RETURN status
+END PlaceBlock;
+
+(* The names that other has after those with which both start. So names that
+   stand before a block are not listed once more after it. *)
+PROCEDURE Added(names, other: STRING): STRING;
+VAR i, from: INTEGER; rest: STRING;
+BEGIN
+  i := 0; from := 0;
+  WHILE (i < LEN(names)) & (i < LEN(other)) & (names[i] = other[i]) DO
+    IF names[i] = " " THEN from := i END;
+    INC(i)
+  END;
+  IF i < LEN(other) THEN ASSERT(Text.Substr(other, from, LEN(other) - from, rest)) END;
+  RETURN rest
+END Added;
+
+(* Two paths meet. Continue in h only when both leave the page in one place. *)
+PROCEDURE Join(VAR h: Html; other: Html): INTEGER;
+VAR status: INTEGER;
+BEGIN
+  status := Ok;
+  IF (h.state = sSpace) & (other.state = sGap) THEN h.state := sGap END;
+  IF (h.state # other.state) & ~((h.state = sGap) & (other.state = sSpace))
+     OR (h.raw # other.raw) OR (h.scriptOpen # other.scriptOpen) OR (h.strict # other.strict)
+     OR ~SameOpen(h, other) OR (h.select # other.select) OR (h.noscript # other.noscript) THEN
+    status := UnsafeBlock
+  ELSIF (h.state = sSpace) OR (h.state = sGap) OR (h.state = sQuoted) THEN
+    IF (h.tag # other.tag) OR (h.state = sQuoted) & ((h.attr # other.attr) OR (h.quote # other.quote)) THEN
+      status := UnsafeBlock
+    ELSE
+      IF h.names # other.names THEN h.names := h.names + Added(h.names, other.names) END;
+      IF h.rel # other.rel THEN h.rel := RelOther END;
+      IF h.value # other.value THEN h.value := "?" END;
+      IF h.query # other.query THEN h.query := qUndecided END;
+      IF h.plainAt < 0 THEN h.plainAt := other.plainAt END;
+      h.bare := h.bare OR other.bare;
+      h.refresh := h.refresh OR other.refresh;
+      IF h.contentAt < 0 THEN h.contentAt := other.contentAt END;
+      IF h.hrefAt < 0 THEN h.hrefAt := other.hrefAt END;
+      h.oddRef := h.oddRef OR other.oddRef; h.urlSlot := h.urlSlot OR other.urlSlot;
+      h.badScheme := h.badScheme OR other.badScheme;
+      IF h.oddRef & h.urlSlot THEN status := UnsafeReference END;
+      IF (h.url.state # other.url.state) OR (h.url.state = UrlScheme) THEN h.url.state := UrlUnknown END
+    END
+  END;
+  RETURN status
+END Join;
+
+(* The body of a loop has ended in h and must lead back to its start. A value
+   that was not percent-encoded must not follow a "?" on the next pass. *)
+PROCEDURE JoinLoop(VAR h: Html; start: Html): INTEGER;
+VAR status, query, plainAt: INTEGER;
+BEGIN
+  query := h.query; plainAt := h.plainAt; status := Join(h, start);
+  IF (status = Ok) & (h.state = sQuoted) THEN
+    IF (query # start.query) & (plainAt >= 0) THEN status := UnsafeBlock; h.problemAt := plainAt END;
+    (* After a pass, not after none: that path is joined by the caller. *)
+    h.query := query
+  END;
+  RETURN status
+END JoinLoop;
+
+(* A whole page must end in ordinary text with nothing left open. *)
+PROCEDURE Complete(h: Html): BOOLEAN;
+BEGIN
+  RETURN (h.state = sText) & ~IsOpen(h) & ~h.noscript
+END Complete;
+END Template.

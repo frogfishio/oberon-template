@@ -1,0 +1,32 @@
+MODULE Buffer;
+(* One text that grows a character at a time without taking memory for each. *)
+IMPORT Managed := Bytes.Managed, Text;
+
+VAR room: ARRAY 400000 OF BYTE; used: INTEGER;
+
+PROCEDURE Put(b: INTEGER);
+BEGIN room[used] := b; INC(used)
+END Put;
+
+PROCEDURE Add*(ch: CHAR);
+VAR c: INTEGER;
+BEGIN
+  c := ORD(ch);
+  IF c < 80H THEN Put(c)
+  ELSIF c < 800H THEN Put(0C0H + c DIV 64); Put(80H + c MOD 64)
+  ELSIF c < 10000H THEN Put(0E0H + c DIV 4096); Put(80H + c DIV 64 MOD 64); Put(80H + c MOD 64)
+  ELSE Put(0F0H + c DIV 262144); Put(80H + c DIV 4096 MOD 64); Put(80H + c DIV 64 MOD 64); Put(80H + c MOD 64) END
+END Add;
+
+PROCEDURE AddText*(s: STRING);
+VAR i: INTEGER;
+BEGIN FOR i := 0 TO LEN(s) - 1 DO Add(s[i]) END
+END AddText;
+
+(* The text, and start again. *)
+PROCEDURE Take*(): STRING;
+VAR data: BYTES; s: STRING; bad: INTEGER;
+BEGIN IF used > 0 THEN ASSERT(Managed.Freeze(room, used, data) = Managed.Ok); ASSERT(Text.Decode(data, s, bad) = 0); used := 0 END
+RETURN s
+END Take;
+END Buffer.
